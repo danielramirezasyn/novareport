@@ -33,6 +33,7 @@ El servidor solo ejecuta las consultas; el documento se arma en el navegador con
 | | |
 |---|---|
 | **Un diseño, tres formatos** | El mismo JSON produce PDF, Excel (`.xlsx` con colores, totales con `=SUM()`, autofiltro, varias hojas) y Word (`.docx` editable). |
+| **Inglés y español** | Los textos propios del plugin (totales, subtotales, *Página X de Y*, mensajes) salen en inglés o en español según `lang`, el atributo **Language** o el idioma de la sesión de APEX. `locale` define separadores y formato de fecha. |
 | **Lotes** | Un archivo por documento dentro de un **ZIP**, con un documento de **resumen** opcional; o todos los documentos **unidos en un solo archivo**. |
 | **Diseño declarativo** | Encabezado, ficha de datos, tablas con totales (suma, promedio, mínimo, máximo, conteo), quiebres con subtotales, encabezados agrupados y estilos condicionales, alertas, texto enriquecido (negrita, cursiva, subrayado, tachado, colores, 3 letras, **hipervínculos**), imágenes (URL o **BLOB**), gráficos, **QR** y **Code 128**, marca de agua, líneas y elementos en **posición fija**. |
 | **Tarjetas y cuadrículas** | **Tarjetas** de resumen (etiqueta + valor destacado), fichas en **cuadrícula** con etiquetas coloreadas, **a la izquierda, arriba o sin etiqueta** por campo, y tablas con bordes y encabezado alineado a la izquierda o la derecha, iguales en los tres formatos. |
@@ -148,6 +149,7 @@ Con salida **ZIP** obtiene un archivo por empleado; con **Un solo archivo**, tod
 | **Archivo** (`file`) | Un archivo | ZIP |
 | **ZIP** (`zip`) | ZIP | ZIP + resumen |
 | **Un solo archivo** (`merge`) | Un archivo | Un archivo con todos |
+| **Vista previa** (`preview`) | Diálogo con el archivo | Diálogo con un archivo con todos |
 
 **Formato**: `pdf`, `xlsx`, `docx`, `docx-template` (Word desde plantilla) o `all` (los tres, en ZIP).
 
@@ -160,7 +162,7 @@ Con salida **ZIP** obtiene un archivo por empleado; con **Un solo archivo**, tod
 | **Diseño (JSON)** | El diseño, o el nombre de una variable JS global (`misDisenos.carta`). |
 | **Consulta del reporte** | Con origen `Consulta`: `select layout, fuentes as sources from mis_reportes where codigo = :P5_REPORTE`. Sin límite de 4000 caracteres ([docs/API.md §3.2](docs/API.md#32-origen-consulta)). |
 | **Formato** | `pdf`, `xlsx`, `docx`, `docx-template`, `all`. |
-| **Salida** | `file`, `zip`, `merge`. |
+| **Salida** | `file`, `zip`, `merge`, `preview`. |
 | **Ítems a enviar** | Ítems que se guardan en sesión antes de consultar ([ver nota](#problemas-conocidos-y-limitaciones)). |
 | **PDF de un documento** | Abrir en pestaña nueva o descargar. |
 | **Plantilla Word (URL)** | `.docx` para `docx-template`. |
@@ -186,6 +188,7 @@ En [`examples/`](examples) hay ejemplos listos para copiar (del 01 al 07 con EMP
 | [11 · Cheque](examples/11-cheque) | Tamaño de página propio y monto en letras. |
 | [12 · Hipervínculos](examples/12-hipervinculos) | Vínculos en texto, columnas, ficha e imagen; URL de páginas de APEX. |
 | [13 · Estado de cuenta](examples/13-estado-cuenta) | Encabezado de página, tabla cruzada, quiebres anidados y Van / Vienen. |
+| [14 · Factura en inglés](examples/14-english-invoice) | `lang`, `locale`, secciones con alias en inglés (`table`, `details`, `text`) y monto en letras (`words`). |
 
 Cada carpeta trae `fuentes.sql` (atributo **Fuentes SQL**) y `diseno.json` (atributo **Diseño**). Guía paso a paso en [examples/README.md](examples/README.md).
 

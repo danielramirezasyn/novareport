@@ -156,6 +156,7 @@ select h.empno doc_key, h.change_date, h.position from history h
 | `file` | One file | ZIP |
 | `zip` | ZIP | ZIP + summary |
 | `merge` | One file | One file with all documents (PDF pages, Word sections, one Excel sheet per document) |
+| `preview` | Dialog with the file | Dialog with one file with all documents |
 
 **Format**: `pdf`, `xlsx`, `docx`, `docx-template` (Word from a template) or `all` (the three of them, in a ZIP).
 
@@ -168,7 +169,7 @@ select h.empno doc_key, h.change_date, h.position from history h
 | **Origen** | `Atributos` (default), `Consulta` (layout and/or SQL from a table) or `Resolver` (PL/SQL function). |
 | **Consulta del reporte** | With origin `Consulta`: `select layout, sql_text as sources from my_reports where code = :P5_REPORT`. No 4000-character limit ([docs/API.md §3.2](docs/API.md#32-origen-consulta)). |
 | **Formato** | `pdf`, `xlsx`, `docx`, `docx-template`, `all`. |
-| **Salida** | `file`, `zip`, `merge`. |
+| **Salida** | `file`, `zip`, `merge`, `preview`. |
 | **Ítems a enviar** | Items saved to session state before querying ([see note](#known-issues-and-limitations)). |
 | **PDF de un documento** | Open in a new tab (with a waiting screen) or download. |
 | **Plantilla Word (URL)** | `.docx` used by `docx-template`. |

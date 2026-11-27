@@ -1,5 +1,13 @@
 # Cambios
 
+## 1.25.0
+- Salida nueva **Vista previa** (`preview`): el reporte se muestra en un diálogo de APEX sin descargarlo, con un botón **Descargar**. Con varios documentos muestra un solo archivo con todos (como `merge`); con formato `all`, una pestaña por formato (PDF, Excel, Word).
+- PDF con el visor del navegador; Excel con un lector propio (valores con su formato, negrita, colores, alineación, anchos, celdas combinadas, una pestaña por hoja); Word con docx-preview 0.4.1, cargado bajo demanda como módulo para no reemplazar `window.docx`. Excel y Word se pintan en un `iframe` con `sandbox` sin scripts.
+- También por elemento: `data-output="preview"`. API: `novaReport.preview(out)` muestra un resultado de `novaReport.build`. Evento `novareport-preview-close`.
+- `save` funciona con `preview` (con `mode: "only"` no se muestra el diálogo). Word con plantilla y varios documentos sigue saliendo en ZIP (se descarga).
+- Sin cambios en las demás salidas.
+- Variante APEX 23.2: el mismo valor en el atributo **Output**.
+
 ## 1.24.0
 - **Dos idiomas (inglés y español)** en los textos propios del plugin: mensajes de espera y de error, `Totales`, `Subtotal`, `Total`, `Van / Vienen`, `Prom. / Mín. / Máx. / Cant.`, `Sí / No` (`yn`), *Página X de Y* de Excel, el mensaje sin datos, los nombres por defecto (`reporte`, `Reporte`, `reportes.zip`) y los errores del servidor (PL/SQL).
 - El idioma se resuelve en este orden: `"lang": "en" | "es"` en el diseño; atributo nuevo **Language** (`Automatic`, `English`, `Español`; opción `lang` de `novaReport.run`); idioma de la sesión de APEX. Sesión en español: español. Cualquier otro idioma: **inglés** (el idioma por defecto).

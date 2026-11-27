@@ -53,7 +53,7 @@ Desde 1.24 el Builder muestra los atributos en inglés (*SQL Sources*, *Layout (
 | 1 | **Fuentes SQL** | `sources` | Textarea | — | Una o varias consultas, cada una precedida de `--@NOMBRE`. Ver [§3](#3-fuentes-sql). |
 | 2 | **Diseño (JSON)** | `layout` | Textarea | — | El diseño en JSON, o la ruta a una variable JavaScript global que lo contenga (`misDisenos.carta`). |
 | 3 | **Formato** | `format` | Lista | `pdf` | `pdf`, `xlsx`, `docx`, `docx-template` o `all` (PDF + Excel + Word). |
-| 4 | **Salida** | `output` | Lista | `file` | `file`, `zip` o `merge`. Ver [§6](#6-formato-y-salida). |
+| 4 | **Salida** | `output` | Lista | `file` | `file`, `zip`, `merge` o `preview`. Ver [§6](#6-formato-y-salida). |
 | 5 | **Ítems a enviar** | `items` | Ítems de página | — | Ítems cuyo valor se envía a la sesión antes de ejecutar las consultas (como *Items to Submit*). Ver la nota abajo. |
 | 6 | **PDF de un documento** | `pdf_action` | Lista | `open` | `open`: abre el PDF en una pestaña nueva con pantalla de espera. `download`: lo descarga. |
 | 7 | **Plantilla Word (URL)** | `template_url` | Texto | — | URL del `.docx` usado por `docx-template`. Ver la nota abajo. |
@@ -252,8 +252,10 @@ select empno, ename,
 | `file` | Un archivo (PDF se abre o descarga según **PDF de un documento**) | ZIP con un archivo por documento | ZIP |
 | `zip` | ZIP | ZIP + resumen (`batch.summary`) + fuentes `summary` | ZIP + resumen por formato |
 | `merge` | Un archivo | **Un solo archivo**: PDF con todas las páginas, Word con una sección por documento, Excel con una hoja por documento | ZIP |
+| `preview` | Diálogo con el archivo | Diálogo con el archivo de `merge` | Diálogo con una pestaña por formato |
 
-- `docx-template` con varios documentos siempre produce ZIP (no se une), y no genera resumen.
+- `docx-template` con varios documentos siempre produce ZIP (no se une), y no genera resumen. En `preview` ese ZIP se descarga.
+- `preview` (1.25): el archivo se muestra en un diálogo de APEX sin descargarlo, con un botón **Descargar**. PDF con el visor del navegador; Excel con un lector propio (valores con formato, negrita, colores, alineación, anchos, celdas combinadas y una pestaña por hoja, hasta 5000 filas); Word con [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) 0.4.1, que se carga solo al previsualizar un Word. Excel y Word se pintan en un `iframe` con `sandbox` sin scripts. El atributo **PDF de un documento** no aplica. `save` funciona igual (con `mode: 'only'` no se muestra el diálogo). Al cerrar el diálogo se dispara `novareport-preview-close`. Fuera de APEX (sin diálogo de jQuery UI) el PDF se abre en una pestaña y el resto se descarga.
 - Nombres de archivo: `fileName` (por documento), `batch.zipName` (ZIP), `batch.mergeName` o `batch.zipName` (merge). Se limpian los caracteres `\ / : * ? " < > |`; por eso `{TODAY}` (`19/10/2026`) queda `19_10_2026`.
 - Nombres repetidos dentro del ZIP reciben sufijo `_2`, `_3`…
 - En el nombre del ZIP está disponible `{PARAM.FORMATO}` / `{FORMATO}`: `pdf`, `excel`, `word` o `todos`.
@@ -280,7 +282,7 @@ novaReport.run({
   ajaxIdentifier: '...',            // de la acción (ver §8); omítalo si pasa data
   layout: 'misDisenos.carta',       // objeto, JSON en texto o ruta a variable global
   format: 'pdf',                    // pdf | xlsx | docx | docx-template | all
-  output: 'file',                   // file | zip | merge
+  output: 'file',                   // file | zip | merge | preview
   params: { EMPNO: '7788' },        // binds no-ítem y {PARAM.X}
   items: ['P5_DEPTNO', 'P5_DESDE'], // ítems a enviar (arreglo o selector '#P5_DEPTNO,#P5_DESDE')
   pdfAction: 'open',                // open | download
@@ -381,6 +383,7 @@ En estas rutas sí se resuelven `#APP_FILES#`, `#WORKSPACE_FILES#` e `#IMAGE_PRE
 | `docx-template` | `pizzip`, `docxtemplater` |
 | ZIP | `jszip` (se carga salvo en `merge`; también para secciones `formulario` en Word) |
 | Diseño | `qrcode` (sección `codigo` QR), `chartjs` (sección `grafico`) y `pdflib` (`append`), solo si el diseño los usa |
+| Vista previa | `docxpreview` (Word en salida `preview`); se carga como módulo para no tapar `window.docx` |
 
 ## 8. Código de inicialización
 

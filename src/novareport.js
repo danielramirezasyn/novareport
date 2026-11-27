@@ -10,7 +10,7 @@
 window.novaReport = (function () {
   'use strict';
 
-  var VERSION = '1.24.0';
+  var VERSION = '1.25.0';
 
   /* ------------------------------------------------------------------ librerías */
   var LIBS = {
@@ -33,7 +33,10 @@ window.novaReport = (function () {
     chartjs:       { url: 'https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js',
                      ok: function () { return !!(window.Chart && window.Chart.register); } },
     pdflib:        { url: 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js',
-                     ok: function () { return !!(window.PDFLib && window.PDFLib.PDFDocument); } }
+                     ok: function () { return !!(window.PDFLib && window.PDFLib.PDFDocument); } },
+    /* 1.25: vista previa de Word. Se carga como módulo (loadModule), no con ensure() */
+    docxpreview:   { url: 'https://cdn.jsdelivr.net/npm/docx-preview@0.4.1/dist/docx-preview.min.js',
+                     ok: function () { return false; } }
   };
   var NEEDS = { pdf: ['jspdf', 'autotable'], xlsx: ['exceljs'], docx: ['docx'],
                 'docx-template': ['pizzip', 'docxtemplater'], zip: ['jszip'] };
@@ -90,7 +93,9 @@ window.novaReport = (function () {
       needApex: 'Guardar en el servidor requiere APEX.', saving: 'Guardando en el servidor…', saved: 'Documento guardado: {0}',
       zipDone: 'ZIP generado: {0} archivos de {1} documentos.', failed: 'No se pudo generar el reporte.',
       fileName: 'reporte', zipName: 'reportes.zip', sheet: 'Reporte', sheetN: 'Hoja', file: 'archivo',
-      months: 'ene,feb,mar,abr,may,jun,jul,ago,sep,oct,nov,dic'
+      months: 'ene,feb,mar,abr,may,jun,jul,ago,sep,oct,nov,dic',
+      pvTitle: 'Vista previa', pvDownload: 'Descargar', pvEmpty: 'La hoja está vacía.',
+      pvTrunc: 'Se muestran las primeras {0} filas.', pvError: 'No se pudo mostrar la vista previa. Use Descargar para abrir el archivo.'
     },
     en: {
       libLoad: 'Could not load library: {0}', yes: 'Yes', no: 'No', imgBad: 'novaReport: invalid image in {0}',
@@ -120,7 +125,9 @@ window.novaReport = (function () {
       needApex: 'Saving on the server requires APEX.', saving: 'Saving on the server…', saved: 'Document saved: {0}',
       zipDone: 'ZIP generated: {0} files from {1} documents.', failed: 'The report could not be generated.',
       fileName: 'report', zipName: 'reports.zip', sheet: 'Report', sheetN: 'Sheet', file: 'file',
-      months: 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec'
+      months: 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
+      pvTitle: 'Preview', pvDownload: 'Download', pvEmpty: 'The sheet is empty.',
+      pvTrunc: 'Showing the first {0} rows.', pvError: 'The preview could not be shown. Use Download to open the file.'
     }
   };
   function NRT(k) {
@@ -3681,13 +3688,438 @@ window.novaReport = (function () {
     var a = v.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
     return a.length ? a : undefined;
   }
+  /* ------------------------------------------------------------------ vista previa (1.25)
+     Salida "preview": el documento se arma como "Un solo archivo con todos los documentos" y se muestra en un diálogo
+     de APEX, sin descargarlo. PDF con el visor del navegador; Word con docx-preview; Excel con un lector propio
+     (valores con su formato, negrita, colores, alineación, anchos y celdas combinadas). Word y Excel se pintan en un
+     iframe con sandbox sin scripts. Con formato "all" el diálogo trae una pestaña por formato. */
+  var PV = { maxRows: 5000, maxCols: 200, width: 1100 };
+  var PV_FRAME_CSS =
+    'html,body{margin:0;padding:0}' +
+    'body{font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1f2328;background:#e5e7eb}' +
+    '.docx-wrapper{background:transparent!important;padding:16px!important}' +
+    '.docx-wrapper>section.docx{box-shadow:0 1px 4px rgba(0,0,0,.25)!important;margin-bottom:16px!important;max-width:100%}' +
+    'table.nrp-grid{border-collapse:collapse;background:#fff;font-size:12px;table-layout:fixed}' +
+    'table.nrp-grid td,table.nrp-grid th{border:1px solid #d7dbe0;padding:2px 6px;white-space:pre-wrap;vertical-align:bottom;overflow:hidden;overflow-wrap:anywhere}' +
+    'table.nrp-grid th{background:#eef0f3;color:#57606a;font-weight:600;text-align:center;position:sticky;top:0;z-index:2}' +
+    'table.nrp-grid th.nrp-row{position:sticky;left:0;top:auto;z-index:1;width:36px}' +
+    'table.nrp-grid th.nrp-corner{left:0;z-index:3;width:36px}' +
+    '.nrp-empty{padding:32px;text-align:center;color:#57606a}';
+  var PV_CSS =
+    '.nrp-dialog .ui-dialog-content.nrp{display:flex;flex-direction:column;padding:0;overflow:hidden}' +
+    '.nrp-bar{display:flex;align-items:center;gap:8px;flex:none;min-height:44px;padding:6px 12px;box-sizing:border-box;' +
+      'border-bottom:1px solid var(--ut-component-border-color,#d7dbe0);background:var(--ut-region-background-color,#fff)}' +
+    '.nrp-tabs{display:flex;gap:4px;flex:0 1 auto;min-width:0;overflow-x:auto}' +
+    '.nrp-tabs.nrp-sheets{flex:1 1 auto}' +
+    '.nrp-tabs.nrp-fmts:not(:empty){padding-right:8px;margin-right:4px;border-right:1px solid var(--ut-component-border-color,#d7dbe0)}' +
+    '.nrp-tab{flex:none;max-width:220px;padding:5px 12px;border:1px solid transparent;border-radius:4px;background:transparent;' +
+      'color:var(--ut-component-text-default-color,#1f2328);font:inherit;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}' +
+    '.nrp-tab:hover{background:var(--ut-component-highlight-background-color,rgba(0,0,0,.05))}' +
+    '.nrp-tab.is-active{border-color:var(--ut-component-border-color,#d7dbe0);background:var(--ut-palette-primary-shade,rgba(5,114,206,.1));font-weight:600}' +
+    '.nrp-info{flex:none;color:var(--ut-component-text-muted-color,#57606a);font-size:12px;white-space:nowrap}' +
+    '.nrp-dl{flex:none;margin-left:auto}' +
+    '.nrp-body{position:relative;flex:1 1 auto;min-height:0;background:#e5e7eb}' +
+    '.nrp-frame{display:block;width:100%;height:100%;border:0;background:#fff}' +
+    '.nrp.is-moving .nrp-frame{pointer-events:none}' +
+    '.nrp-msg{padding:48px 24px;text-align:center;color:var(--ut-component-text-muted-color,#57606a)}' +
+    '.nrp-body.is-loading::after{content:"";position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px 0 0 -16px;' +
+      'border:3px solid rgba(0,0,0,.15);border-top-color:rgba(0,0,0,.55);border-radius:50%;animation:nrp-spin .8s linear infinite}' +
+    '@keyframes nrp-spin{to{transform:rotate(360deg)}}';
+
+  /* docx-preview se evalúa como módulo CommonJS: su envoltorio UMD dejaría window.docx encima de la librería docx que
+     genera los Word. */
+  var pvMods = {};
+  function loadModule(url) {
+    if (!pvMods[url]) {
+      pvMods[url] = fetch(imgUrl(url), { credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok) { throw new Error(NRT('libLoad', url)); }
+        return r.text();
+      }).then(function (src) {
+        var module = { exports: {} };
+        /* jshint evil:true */
+        (new Function('module', 'exports', 'require', 'define', src)).call(window, module, module.exports, function (n) {
+          return n === 'jszip' ? window.JSZip : undefined;
+        }, undefined);
+        return module.exports;
+      }, function (e) { throw new Error(NRT('libLoad', url) + (e && e.message ? ' (' + e.message + ')' : '')); });
+      pvMods[url].catch(function () { delete pvMods[url]; });
+    }
+    return pvMods[url];
+  }
+  function pvEl(doc, tag, cls, text) {
+    var e = doc.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = text; }
+    return e;
+  }
+  function pvCss() {
+    if (document.getElementById('nrp-css')) { return; }
+    var s = pvEl(document, 'style');
+    s.id = 'nrp-css';
+    s.textContent = PV_CSS;
+    document.head.appendChild(s);
+  }
+  function pvFrame(host) {
+    return new Promise(function (resolve) {
+      var f = pvEl(document, 'iframe', 'nrp-frame');
+      f.setAttribute('sandbox', 'allow-same-origin');
+      f.setAttribute('title', NRT('pvTitle'));
+      f.addEventListener('load', function () { resolve(f.contentDocument); }, { once: true });
+      f.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><style>' + PV_FRAME_CSS + '</style></head><body></body></html>';
+      host.appendChild(f);
+    });
+  }
+
+  /* ---------- Excel: lector sobre JSZip */
+  var PV_FMT = {
+    1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00',
+    14: 'dd/mm/yyyy', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm', 19: 'h:mm:ss', 20: 'h:mm', 21: 'h:mm:ss',
+    22: 'dd/mm/yyyy h:mm', 37: '#,##0', 38: '#,##0', 39: '#,##0.00', 40: '#,##0.00', 45: 'mm:ss', 46: '[h]:mm:ss', 49: '@'
+  };
+  function pvXml(t) { return new DOMParser().parseFromString(t, 'application/xml'); }
+  function pvText(zip, p) { var f = zip.file(p); return f ? f.async('string') : Promise.resolve(null); }
+  function pvKids(n, name) {
+    var out = [], c = n ? n.firstElementChild : null;
+    while (c) { if (c.localName === name) { out.push(c); } c = c.nextElementSibling; }
+    return out;
+  }
+  function pvKid(n, name) { return pvKids(n, name)[0] || null; }
+  function pvCol(ref) {
+    var n = 0, i, c;
+    for (i = 0; i < ref.length; i++) { c = ref.charCodeAt(i); if (c < 65 || c > 90) { break; } n = n * 26 + (c - 64); }
+    return n - 1;
+  }
+  function pvColName(i) {
+    var s = ''; i += 1;
+    while (i > 0) { s = String.fromCharCode(65 + ((i - 1) % 26)) + s; i = Math.floor((i - 1) / 26); }
+    return s;
+  }
+  function pv2(n) { return (n < 10 ? '0' : '') + n; }
+  function pvKind(code) {
+    if (!code || /^general$/i.test(code)) { return 'general'; }
+    if (code === '@') { return 'text'; }
+    var c = code.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/\[[^\]]*\]/g, function (m) { return /^\[(h+|m+|s+)\]$/i.test(m) ? 'h' : ''; });
+    if (/[dyhs]/i.test(c) || (/m/i.test(c) && !/[0#]/.test(c))) { return 'date'; }
+    return 'number';
+  }
+  function pvDate(serial, code, d1904) {
+    var d = new Date(Math.round((serial + (d1904 ? 1462 : 0) - 25569) * 86400000)),
+        c = (code || '').replace(/"[^"]*"/g, '').toLowerCase(), hasTime = /h|s/.test(c),
+        hasDate = /d|y/.test(c) || (/m/.test(c) && !hasTime), out = [], mon = NRT('months').split(',');
+    if (isNaN(d.getTime())) { return String(serial); }
+    if (hasDate || !hasTime) {
+      out.push(/mmm/.test(c) ? pv2(d.getUTCDate()) + '-' + mon[d.getUTCMonth()] + '-' + d.getUTCFullYear()
+                             : pv2(d.getUTCDate()) + '/' + pv2(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear());
+    }
+    if (hasTime) { out.push(pv2(d.getUTCHours()) + ':' + pv2(d.getUTCMinutes()) + (/s/.test(c) ? ':' + pv2(d.getUTCSeconds()) : '')); }
+    return out.join(' ');
+  }
+  function pvNumber(n, code) {
+    var secs = (code || '').split(';'), neg = n < 0 && secs.length > 1 && secs[1] !== '', sec = neg ? secs[1] : secs[0],
+        lit = /"([^"]*)"/.exec(sec), pre = '', post = '', m, dec, grp, pct, s;
+    if (lit) { if (sec.indexOf(lit[0]) === 0) { pre = lit[1]; } else { post = lit[1]; } }
+    sec = sec.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/\[[^\]]*\]/g, '').replace(/_./g, '');
+    pct = sec.indexOf('%') >= 0;
+    m = /\.([0#?]+)/.exec(sec); dec = m ? m[1].length : 0; grp = /[#0],[#0]/.test(sec);
+    if (/e\+/i.test(sec)) { return n.toExponential(dec); }
+    if (/^[^0#?]*\$/.test(sec)) { pre = pre || '$'; }
+    if (pct) { n = n * 100; }
+    s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec, useGrouping: grp });
+    if (n < 0) {
+      if (!neg) { s = '-' + s; }
+      else if (/\(/.test(sec)) { s = '(' + s + ')'; }
+      else if (/-/.test(sec)) { s = '-' + s; }
+    }
+    return pre + s + (pct ? '%' : '') + post;
+  }
+  function pvRgb(n) {
+    var v = n && n.getAttribute('rgb');
+    return v && /^[0-9A-F]{8}$/i.test(v) ? '#' + v.substr(2) : (v && /^[0-9A-F]{6}$/i.test(v) ? '#' + v : null);
+  }
+  function pvBook(data) {
+    var book = { sheets: [], shared: [], xf: [], date1904: false, zip: null };
+    return window.JSZip.loadAsync(data).then(function (zip) {
+      book.zip = zip;
+      return Promise.all(['xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/sharedStrings.xml', 'xl/styles.xml'].map(function (p) { return pvText(zip, p); }));
+    }).then(function (p) {
+      if (!p[0]) { throw new Error('xlsx: xl/workbook.xml'); }
+      var wb = pvXml(p[0]).documentElement, rels = {};
+      if (p[1]) {
+        pvKids(pvXml(p[1]).documentElement, 'Relationship').forEach(function (r) {
+          var tg = r.getAttribute('Target') || '';
+          rels[r.getAttribute('Id')] = tg.charAt(0) === '/' ? tg.slice(1) : 'xl/' + tg;
+        });
+      }
+      book.date1904 = /^(1|true)$/.test((pvKid(wb, 'workbookPr') || wb).getAttribute('date1904') || '');
+      pvKids(pvKid(wb, 'sheets'), 'sheet').forEach(function (s) {
+        var rid = s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || s.getAttribute('r:id');
+        if ((s.getAttribute('state') || 'visible') === 'visible' && rels[rid] && /worksheets\//.test(rels[rid])) {
+          book.sheets.push({ name: s.getAttribute('name'), path: rels[rid] });
+        }
+      });
+      if (p[2]) {
+        pvKids(pvXml(p[2]).documentElement, 'si').forEach(function (si) {
+          var s = '', tn = pvKid(si, 't');
+          if (tn) { s = tn.textContent; }
+          pvKids(si, 'r').forEach(function (r) { var x = pvKid(r, 't'); if (x) { s += x.textContent; } });
+          book.shared.push(s);
+        });
+      }
+      if (p[3]) {
+        var st = pvXml(p[3]).documentElement, fmts = {}, fonts = [], fills = [];
+        pvKids(pvKid(st, 'numFmts'), 'numFmt').forEach(function (f) { fmts[f.getAttribute('numFmtId')] = f.getAttribute('formatCode'); });
+        pvKids(pvKid(st, 'fonts'), 'font').forEach(function (f) {
+          var sz = pvKid(f, 'sz');
+          fonts.push({ b: !!pvKid(f, 'b'), i: !!pvKid(f, 'i'), u: !!pvKid(f, 'u'), color: pvRgb(pvKid(f, 'color')),
+                       size: sz ? parseFloat(sz.getAttribute('val')) : null });
+        });
+        pvKids(pvKid(st, 'fills'), 'fill').forEach(function (f) {
+          var pf = pvKid(f, 'patternFill');
+          fills.push(pf && pf.getAttribute('patternType') === 'solid' ? pvRgb(pvKid(pf, 'fgColor')) : null);
+        });
+        pvKids(pvKid(st, 'cellXfs'), 'xf').forEach(function (x) {
+          var id = x.getAttribute('numFmtId') || '0', al = pvKid(x, 'alignment');
+          book.xf.push({ fmt: fmts[id] || PV_FMT[id] || 'General', font: fonts[+(x.getAttribute('fontId') || 0)] || {},
+                         fill: fills[+(x.getAttribute('fillId') || 0)] || null,
+                         h: al && al.getAttribute('horizontal'), wrap: !!(al && al.getAttribute('wrapText') === '1') });
+        });
+      }
+      return book;
+    });
+  }
+  function pvSheet(book, sheet) {
+    return pvText(book.zip, sheet.path).then(function (text) {
+      var d = { rows: [], merges: {}, covered: {}, cols: 0, widths: {}, truncated: false }, root, i, r, rIdx, last = -1;
+      if (!text) { return d; }
+      root = pvXml(text).documentElement;
+      pvKids(pvKid(root, 'cols'), 'col').forEach(function (c) {
+        var a = +c.getAttribute('min'), b = Math.min(+c.getAttribute('max'), PV.maxCols), w = parseFloat(c.getAttribute('width'));
+        for (i = a; i <= b && !isNaN(w); i++) { d.widths[i - 1] = Math.round(w * 7 + 5); }
+      });
+      var rows = pvKids(pvKid(root, 'sheetData'), 'row');
+      for (i = 0; i < rows.length; i++) {
+        r = rows[i];
+        rIdx = parseInt(r.getAttribute('r'), 10);
+        rIdx = isNaN(rIdx) ? last + 1 : rIdx - 1;
+        if (rIdx >= PV.maxRows) { d.truncated = true; break; }
+        last = rIdx;
+        d.rows[rIdx] = pvRow(book, r, d);
+      }
+      pvKids(pvKid(root, 'mergeCells'), 'mergeCell').forEach(function (m) {
+        var p = (m.getAttribute('ref') || '').split(':'), a, b, r1, c1, r2, c2, x, y;
+        if (p.length !== 2) { return; }
+        a = /^([A-Z]+)(\d+)$/.exec(p[0]); b = /^([A-Z]+)(\d+)$/.exec(p[1]);
+        if (!a || !b) { return; }
+        r1 = +a[2] - 1; c1 = pvCol(a[1]); r2 = Math.min(+b[2] - 1, PV.maxRows - 1); c2 = Math.min(pvCol(b[1]), PV.maxCols - 1);
+        if (r1 > r2 || c1 > c2) { return; }
+        d.merges[r1 + ',' + c1] = { rs: r2 - r1 + 1, cs: c2 - c1 + 1 };
+        for (y = r1; y <= r2; y++) { for (x = c1; x <= c2; x++) { if (y !== r1 || x !== c1) { d.covered[y + ',' + x] = true; } } }
+        d.cols = Math.max(d.cols, c2 + 1);
+      });
+      return d;
+    });
+  }
+  function pvRow(book, rowEl, d) {
+    var cells = [], next = 0;
+    pvKids(rowEl, 'c').forEach(function (c) {
+      var ref = c.getAttribute('r'), ci = ref ? pvCol(ref) : next, type = c.getAttribute('t') || 'n',
+          vEl = pvKid(c, 'v'), raw = vEl ? vEl.textContent : null, xf = book.xf[parseInt(c.getAttribute('s') || '0', 10)] || { fmt: 'General', font: {} },
+          kind, n, out = null, num = false, is;
+      next = ci + 1;
+      if (ci < 0 || ci >= PV.maxCols) { return; }
+      if (type === 's') { out = raw === null ? null : book.shared[parseInt(raw, 10)]; }
+      else if (type === 'inlineStr') { is = pvKid(c, 'is'); out = is ? is.textContent : null; }
+      else if (type === 'b') { out = raw === '1' ? NRT('yes') : NRT('no'); }
+      else if (type === 'str' || type === 'e') { out = raw; }
+      else if (raw !== null && raw !== '') {
+        n = Number(raw); kind = pvKind(xf.fmt);
+        if (isNaN(n) || kind === 'text') { out = raw; }
+        else if (kind === 'date') { out = pvDate(n, xf.fmt, book.date1904); }
+        else if (kind === 'number') { out = pvNumber(n, xf.fmt); num = true; }
+        else { out = String(parseFloat(n.toPrecision(15))); num = true; }
+      }
+      var styled = xf.fill || xf.font.b || xf.font.i || xf.font.color || xf.h;
+      if ((out !== null && out !== undefined && out !== '') || styled) {
+        cells[ci] = { v: out === null || out === undefined ? '' : String(out), num: num, xf: xf };
+        d.cols = Math.max(d.cols, ci + 1);
+      }
+    });
+    return cells;
+  }
+  function pvGrid(doc, d) {
+    var body = doc.body, table, tr, r, c, cell, td, m, x, n = d.rows.length, cg, col;
+    body.textContent = '';
+    if (!n || !d.cols) { body.appendChild(pvEl(doc, 'div', 'nrp-empty', NRT('pvEmpty'))); return; }
+    table = pvEl(doc, 'table', 'nrp-grid');
+    cg = pvEl(doc, 'colgroup');
+    col = pvEl(doc, 'col'); col.style.width = '36px'; cg.appendChild(col);
+    for (c = 0; c < d.cols; c++) { col = pvEl(doc, 'col'); col.style.width = (d.widths[c] || 69) + 'px'; cg.appendChild(col); }
+    table.appendChild(cg);
+    tr = pvEl(doc, 'tr');
+    tr.appendChild(pvEl(doc, 'th', 'nrp-corner'));
+    for (c = 0; c < d.cols; c++) { tr.appendChild(pvEl(doc, 'th', null, pvColName(c))); }
+    table.appendChild(tr);
+    for (r = 0; r < n; r++) {
+      tr = pvEl(doc, 'tr');
+      tr.appendChild(pvEl(doc, 'th', 'nrp-row', r + 1));
+      for (c = 0; c < d.cols; c++) {
+        if (d.covered[r + ',' + c]) { continue; }
+        cell = d.rows[r] ? d.rows[r][c] : null;
+        td = pvEl(doc, 'td', null, cell ? cell.v : '');
+        if (cell) {
+          x = cell.xf;
+          td.style.textAlign = x.h && /^(left|center|right)$/.test(x.h) ? x.h : (cell.num ? 'right' : '');
+          if (cell.num && !x.wrap) { td.style.whiteSpace = 'nowrap'; }
+          if (x.fill) { td.style.background = x.fill; }
+          if (x.font.b) { td.style.fontWeight = '700'; }
+          if (x.font.i) { td.style.fontStyle = 'italic'; }
+          if (x.font.u) { td.style.textDecoration = 'underline'; }
+          if (x.font.color) { td.style.color = x.font.color; }
+          if (x.font.size && x.font.size !== 11) { td.style.fontSize = Math.round(x.font.size * 12 / 11) + 'px'; }
+        }
+        m = d.merges[r + ',' + c];
+        if (m) { if (m.rs > 1) { td.rowSpan = Math.min(m.rs, n - r); } if (m.cs > 1) { td.colSpan = m.cs; } }
+        tr.appendChild(td);
+      }
+      table.appendChild(tr);
+    }
+    body.appendChild(table);
+  }
+
+  /* ---------- diálogo */
+  function pvBlob(out) {
+    var k = out.kind === 'docx-template' ? 'docx' : out.kind;
+    return out.data instanceof Blob ? out.data : new Blob([out.data], { type: MIME[k] || 'application/octet-stream' });
+  }
+  var PV_LABEL = { pdf: 'PDF', xlsx: 'Excel', docx: 'Word', 'docx-template': 'Word' };
+  var PV_RENDER = {
+    pdf: function (v, blob) {
+      var f = pvEl(document, 'iframe', 'nrp-frame');
+      f.setAttribute('title', v.name);
+      f.src = v.url(new Blob([blob], { type: MIME.pdf }));
+      v.body.appendChild(f);
+    },
+    docx: function (v, blob) {
+      return ensure(['jszip']).then(function () { return loadModule(LIBS.docxpreview.url); }).then(function (dp) {
+        return pvFrame(v.body).then(function (doc) {
+          /* docx-preview vacía el contenedor de estilos: se le da uno propio para conservar los del marco */
+          var styles = pvEl(doc, 'div'), content = pvEl(doc, 'div');
+          doc.body.appendChild(styles); doc.body.appendChild(content);
+          return dp.renderAsync(blob, content, styles, { inWrapper: true, useBase64URL: true, ignoreLastRenderedPageBreak: true, experimental: false });
+        });
+      });
+    },
+    xlsx: function (v, blob) {
+      var book, doc;
+      function show(i) {
+        Array.prototype.forEach.call(v.sheets.children, function (b, n) {
+          b.classList.toggle('is-active', n === i); b.setAttribute('aria-selected', n === i ? 'true' : 'false');
+        });
+        return pvSheet(book, book.sheets[i]).then(function (d) {
+          pvGrid(doc, d);
+          v.info.textContent = d.truncated ? NRT('pvTrunc', PV.maxRows) : '';
+        });
+      }
+      return ensure(['jszip']).then(function () { return pvBook(blob); }).then(function (b) {
+        book = b;
+        if (!book.sheets.length) { throw new Error('xlsx'); }
+        return pvFrame(v.body);
+      }).then(function (d) {
+        doc = d;
+        if (book.sheets.length > 1) {
+          book.sheets.forEach(function (s, i) {
+            var b = pvEl(document, 'button', 'nrp-tab', s.name);
+            b.type = 'button'; b.setAttribute('role', 'tab');
+            b.addEventListener('click', function () { show(i); });
+            v.sheets.appendChild(b);
+          });
+        }
+        return show(0);
+      });
+    }
+  };
+  function previewOpen(items) {
+    var $ = window.apex && apex.jQuery;
+    if (!$ || !$.fn || !$.fn.dialog) {   /* sin diálogo de APEX: PDF en pestaña nueva, el resto se descarga */
+      items.forEach(function (o) {
+        if (o.kind === 'pdf') { window.open(URL.createObjectURL(pvBlob(o)), '_blank'); } else { download(pvBlob(o), o.name); }
+      });
+      return null;
+    }
+    pvCss();
+    var urls = [], cur = 0, v = {},
+        root = pvEl(document, 'div', 'nrp'), bar = pvEl(document, 'div', 'nrp-bar'),
+        fmts = pvEl(document, 'div', 'nrp-tabs nrp-fmts'),
+        dl = pvEl(document, 'button', 't-Button t-Button--small t-Button--iconLeft nrp-dl');
+    v.sheets = pvEl(document, 'div', 'nrp-tabs nrp-sheets');
+    v.info = pvEl(document, 'span', 'nrp-info');
+    v.body = pvEl(document, 'div', 'nrp-body');
+    v.url = function (b) { var u = URL.createObjectURL(b); urls.push(u); return u; };
+    fmts.setAttribute('role', 'tablist'); v.sheets.setAttribute('role', 'tablist');
+    dl.type = 'button';
+    dl.appendChild(pvEl(document, 'span', 't-Icon t-Icon--left fa fa-download'));
+    dl.appendChild(pvEl(document, 'span', 't-Button-label', NRT('pvDownload')));
+    dl.addEventListener('click', function () { download(pvBlob(items[cur]), items[cur].name); });
+    bar.appendChild(fmts); bar.appendChild(v.sheets); bar.appendChild(v.info); bar.appendChild(dl);
+    root.appendChild(bar); root.appendChild(v.body);
+
+    function show(i) {
+      var o = items[i], kind = o.kind === 'docx-template' ? 'docx' : o.kind;
+      cur = i; v.name = o.name;
+      Array.prototype.forEach.call(fmts.children, function (b, n) {
+        b.classList.toggle('is-active', n === i); b.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      });
+      v.body.textContent = ''; v.sheets.textContent = ''; v.info.textContent = '';
+      if (v.$d) { v.$d.dialog('option', 'title', o.name); }
+      v.body.classList.add('is-loading');
+      return Promise.resolve().then(function () { return PV_RENDER[kind](v, pvBlob(o)); }).catch(function (e) {
+        if (window.console) { console.error('novaReport preview', e); }
+        v.body.textContent = ''; v.sheets.textContent = '';
+        v.body.appendChild(pvEl(document, 'div', 'nrp-msg', NRT('pvError')));
+      }).then(function () { v.body.classList.remove('is-loading'); });
+    }
+    if (items.length > 1) {
+      items.forEach(function (o, i) {
+        var b = pvEl(document, 'button', 'nrp-tab', PV_LABEL[o.kind] || o.kind);
+        b.type = 'button'; b.setAttribute('role', 'tab'); b.title = o.name;
+        b.addEventListener('click', function () { if (i !== cur) { show(i); } });
+        fmts.appendChild(b);
+      });
+    }
+    function lock(on) { root.classList.toggle('is-moving', on); }
+    v.$d = $(root).dialog({
+      modal: true, title: items[0].name, dialogClass: 'nrp-dialog',
+      width: Math.min(window.innerWidth - 40, PV.width), height: Math.max(window.innerHeight - 40, 320),
+      resizeStart: function () { lock(true); }, resizeStop: function () { lock(false); },
+      dragStart: function () { lock(true); }, dragStop: function () { lock(false); },
+      close: function () { urls.forEach(function (u) { URL.revokeObjectURL(u); }); $(root).dialog('destroy').remove(); fire('preview-close', {}); }
+    });
+    show(0);
+    return v;
+  }
+  /* Arma un archivo por formato con todos los documentos (Word con plantilla: uno por documento; si hay varios, ZIP) */
+  function buildPreview(opt, data) {
+    var formats = opt.format === 'all' ? ['pdf', 'xlsx', 'docx'] : [opt.format || 'pdf'];
+    return formats.reduce(function (p, f) {
+      return p.then(function (list) {
+        var o2 = {}, k;
+        for (k in opt) { o2[k] = opt[k]; }
+        o2.format = f; o2.output = f === 'docx-template' ? 'file' : 'merge';
+        return build(o2, data).then(function (out) { list.push(out); return list; });
+      });
+    }, Promise.resolve([])).then(function (list) {
+      return list.length === 1 ? list[0] : { kind: 'multi', items: list, name: list[0].name, count: list[0].count };
+    });
+  }
+
   /* API pública: novaReport.run({...}) */
   /* Mensaje de espera: el valor por defecto del atributo hasta 1.23 ("Consultando datos...") se traduce */
   function waitMsg(m) { return !m || (LANG !== 'es' && /^Consultando datos(\.\.\.|…)$/.test(String(m))) ? NRT('querying') : m; }
   function run(o) {
     LANG = pickLang(o.lang) || autoLang();
     var formats = o.format === 'all' ? ['pdf', 'xlsx', 'docx'] : [o.format || 'pdf'];
-    var openPdf = formats.length === 1 && formats[0] === 'pdf' && o.output !== 'zip' && o.pdfAction !== 'download';
+    var preview = o.output === 'preview';   /* 1.25: vista previa en un diálogo */
+    var openPdf = !preview && formats.length === 1 && formats[0] === 'pdf' && o.output !== 'zip' && o.pdfAction !== 'download';
     var w = openPdf && o.loader !== false ? loaderOpen(waitMsg(o.message)) : null;
     var sp = (window.apex && apex.util) ? apex.util.showSpinner() : null;
     /* Origen "resolver": el diseño y las fuentes los decide el servidor a partir de o.report + o.params */
@@ -3739,15 +4171,22 @@ window.novaReport = (function () {
         if (n === -1) { toast(NRT('zipping', total)); }
         else { toast(NRT('genN', n, total)); fire('progress', { done: n, total: total }); }
       };
-      return build(opt, data);
+      return preview ? buildPreview(opt, data) : build(opt, data);
     }).then(function (out) {
       var sv = o.save || (opt.layout && opt.layout.save);
       if (!sv || !sv.process) { return out; }
       if (!(window.apex && apex.server)) { throw new Error(NRT('needApex')); }
       toast(NRT('saving'));
-      return saveServer(out, sv, { report: o.report, params: opt.params }).then(function (r) {
-        out.saved = r; out.only = sv.mode === 'only';
-        fire('saved', { name: out.name, kind: out.kind, response: r });
+      var list = out.kind === 'multi' ? out.items : [out];
+      return list.reduce(function (p, x) {
+        return p.then(function () {
+          return saveServer(x, sv, { report: o.report, params: opt.params }).then(function (r) {
+            x.saved = r;
+            fire('saved', { name: x.name, kind: x.kind, response: r });
+          });
+        });
+      }, Promise.resolve()).then(function () {
+        out.saved = list[0].saved; out.only = sv.mode === 'only';
         return out;
       });
     }).then(function (out) {
@@ -3755,6 +4194,9 @@ window.novaReport = (function () {
       if (out.only) {
         if (w) { w.close(); }
         okMsg((out.saved && out.saved.msg) || NRT('saved', out.name));
+      } else if (preview && out.kind !== 'zip') {
+        if (w) { w.close(); }
+        previewOpen(out.kind === 'multi' ? out.items : [out]);
       } else if (out.kind === 'pdf' && openPdf) {
         var url = URL.createObjectURL(new Blob([out.data], { type: MIME.pdf }));
         if (w && !w.closed) { w.location.href = url; } else { window.open(url, '_blank'); }
@@ -3813,7 +4255,7 @@ window.novaReport = (function () {
     run(o).then(function () { busy = false; }, function () { busy = false; });
   }
 
-  return { version: VERSION, libs: LIBS, run: run, da: da, lang: function () { return LANG; }, build: build, ensure: ensure, layoutLibs: layoutLibs,
+  return { version: VERSION, libs: LIBS, run: run, da: da, preview: function (items) { return previewOpen([].concat(items)); }, lang: function () { return LANG; }, build: build, ensure: ensure, layoutLibs: layoutLibs,
            _internals: { IMG: IMG, imgDims: imgDims, tpl: tpl, cond: cond, fmt: fmt, normalize: normalize, contexts: contexts,
                          code128: code128, png1: png1, layoutLibs: layoutLibs,
                          sha512: sha512, wordLegacyKey: wordLegacyKey, wordHash: wordHash, formName: formName, setLocale: setLocale, T: NRT, words: words } };

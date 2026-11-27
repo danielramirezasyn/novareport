@@ -15,6 +15,7 @@ novaReport no incluye estas librerías en el repositorio: las carga en tiempo de
 | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) | 1.4.4 | Códigos QR (sección `codigo`) | MIT |
 | [Chart.js](https://github.com/chartjs/Chart.js) | 4.4.9 | Gráficos (sección `grafico`) | MIT |
 | [pdf-lib](https://github.com/Hopding/pdf-lib) | 1.17.1 | Anexar PDFs (`append`) | MIT |
+| [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) | 0.4.1 | Vista previa de Word (salida `preview`) | Apache-2.0 |
 
 El código de barras Code 128 y el PNG de los códigos los genera novaReport, sin librerías.
 
