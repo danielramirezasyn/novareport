@@ -1,5 +1,5 @@
 /*!
- * novaReport 1.24.0 - PDF / Excel / Word reports for Oracle APEX (EN / ES)
+ * novaReport 1.26.0 - PDF / Excel / Word reports for Oracle APEX (EN / ES)
  * https://github.com/danielramirezasyn/novareport - Licencia MIT
  * NovaCode - plugin de Acción Dinámica COM.NOVACODE.NOVAREPORT
  *
@@ -10,7 +10,7 @@
 window.novaReport = (function () {
   'use strict';
 
-  var VERSION = '1.25.0';
+  var VERSION = '1.26.0';
 
   /* ------------------------------------------------------------------ librerías */
   var LIBS = {
@@ -95,7 +95,13 @@ window.novaReport = (function () {
       fileName: 'reporte', zipName: 'reportes.zip', sheet: 'Reporte', sheetN: 'Hoja', file: 'archivo',
       months: 'ene,feb,mar,abr,may,jun,jul,ago,sep,oct,nov,dic',
       pvTitle: 'Vista previa', pvDownload: 'Descargar', pvEmpty: 'La hoja está vacía.',
-      pvTrunc: 'Se muestran las primeras {0} filas.', pvError: 'No se pudo mostrar la vista previa. Use Descargar para abrir el archivo.'
+      pvTrunc: 'Se muestran las primeras {0} filas.', pvError: 'No se pudo mostrar la vista previa. Use Descargar para abrir el archivo.',
+      mailBtn: 'Enviar por correo', mailTitle: 'Enviar por correo', mail_to: 'Para', mail_cc: 'CC', mail_bcc: 'CCO',
+      mailSubject: 'Asunto', mailBody: 'Mensaje', mailHint: 'Separe varias direcciones con coma o punto y coma.',
+      mailAll: 'Adjuntar todos los formatos', mailAttach: 'Adjunto: {0}', mailSend: 'Enviar', mailCancel: 'Cancelar',
+      mailToReq: 'Indique al menos un destinatario en Para.', mailBad: 'Dirección de correo inválida: {0}',
+      mailMax: 'Máximo {0} destinatarios.', mailSubjReq: 'Indique el asunto.', mailSize: 'Los adjuntos superan el máximo de {0} MB.',
+      mailSending: 'Enviando…', mailSent: 'Correo enviado a {0}.', mailErr: 'No se pudo enviar el correo: {0}', mailFail: 'El servidor no envió el correo.'
     },
     en: {
       libLoad: 'Could not load library: {0}', yes: 'Yes', no: 'No', imgBad: 'novaReport: invalid image in {0}',
@@ -127,7 +133,13 @@ window.novaReport = (function () {
       fileName: 'report', zipName: 'reports.zip', sheet: 'Report', sheetN: 'Sheet', file: 'file',
       months: 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
       pvTitle: 'Preview', pvDownload: 'Download', pvEmpty: 'The sheet is empty.',
-      pvTrunc: 'Showing the first {0} rows.', pvError: 'The preview could not be shown. Use Download to open the file.'
+      pvTrunc: 'Showing the first {0} rows.', pvError: 'The preview could not be shown. Use Download to open the file.',
+      mailBtn: 'Send by email', mailTitle: 'Send by email', mail_to: 'To', mail_cc: 'CC', mail_bcc: 'BCC',
+      mailSubject: 'Subject', mailBody: 'Message', mailHint: 'Separate several addresses with a comma or semicolon.',
+      mailAll: 'Attach all formats', mailAttach: 'Attachment: {0}', mailSend: 'Send', mailCancel: 'Cancel',
+      mailToReq: 'Enter at least one recipient in To.', mailBad: 'Invalid email address: {0}',
+      mailMax: 'Maximum {0} recipients.', mailSubjReq: 'Enter the subject.', mailSize: 'The attachments exceed the maximum of {0} MB.',
+      mailSending: 'Sending…', mailSent: 'Email sent to {0}.', mailErr: 'The email could not be sent: {0}', mailFail: 'The server did not send the email.'
     }
   };
   function NRT(k) {
@@ -3756,7 +3768,7 @@ window.novaReport = (function () {
     if (document.getElementById('nrp-css')) { return; }
     var s = pvEl(document, 'style');
     s.id = 'nrp-css';
-    s.textContent = PV_CSS;
+    s.textContent = PV_CSS + MAIL_CSS;
     document.head.appendChild(s);
   }
   function pvFrame(host) {
@@ -4038,7 +4050,7 @@ window.novaReport = (function () {
       });
     }
   };
-  function previewOpen(items) {
+  function previewOpen(items, mo) {
     var $ = window.apex && apex.jQuery;
     if (!$ || !$.fn || !$.fn.dialog) {   /* sin diálogo de APEX: PDF en pestaña nueva, el resto se descarga */
       items.forEach(function (o) {
@@ -4060,7 +4072,17 @@ window.novaReport = (function () {
     dl.appendChild(pvEl(document, 'span', 't-Icon t-Icon--left fa fa-download'));
     dl.appendChild(pvEl(document, 'span', 't-Button-label', NRT('pvDownload')));
     dl.addEventListener('click', function () { download(pvBlob(items[cur]), items[cur].name); });
-    bar.appendChild(fmts); bar.appendChild(v.sheets); bar.appendChild(v.info); bar.appendChild(dl);
+    bar.appendChild(fmts); bar.appendChild(v.sheets); bar.appendChild(v.info);
+    /* 1.26: enviar por correo (atributo "Send by Email" de la acción) */
+    if (mo && mailFields(mo.email) && mo.ajaxIdentifier && apex.server) {
+      var mb = pvEl(document, 'button', 't-Button t-Button--small t-Button--iconLeft nrp-mail');
+      mb.type = 'button';
+      mb.appendChild(pvEl(document, 'span', 't-Icon t-Icon--left fa fa-envelope-o'));
+      mb.appendChild(pvEl(document, 'span', 't-Button-label', NRT('mailBtn')));
+      mb.addEventListener('click', function () { mailOpen(items, cur, mo); });
+      bar.appendChild(mb);
+    }
+    bar.appendChild(dl);
     root.appendChild(bar); root.appendChild(v.body);
 
     function show(i) {
@@ -4110,6 +4132,160 @@ window.novaReport = (function () {
     }, Promise.resolve([])).then(function (list) {
       return list.length === 1 ? list[0] : { kind: 'multi', items: list, name: list[0].name, count: list[0].count };
     });
+  }
+
+  /* ------------------------------------------------------------------ enviar por correo desde la vista previa (1.26)
+     Atributo "Send by Email" de la acción: none | to | to_cc | to_cc_bcc. Activo, el diálogo de vista previa trae el
+     botón "Enviar por correo": un formulario con Para (y CC / CCO según el atributo), Asunto y Mensaje. El archivo que se
+     está viendo (o todos los formatos, con "all") sube en base64 (trozos de 30 000 en f01..f03) al callback AJAX del
+     plugin, que lo envía con APEX_MAIL. El servidor vuelve a validar el atributo, los destinatarios, el tipo y el tamaño.
+     No se configura desde el diseño (JSON): solo en la acción. */
+  var MAIL = { modes: { to: ['to'], to_cc: ['to', 'cc'], to_cc_bcc: ['to', 'cc', 'bcc'] }, maxRcpt: 50, maxMB: 20, maxBody: 4000 };
+  var MAIL_CSS =
+    '.nrp-mail{flex:none;margin-left:auto}.nrp-mail+.nrp-dl{margin-left:0}' +
+    '.nrp-mail-dialog .ui-dialog-content.nrp-mail-form{padding:20px 24px 8px!important;overflow:auto}' +
+    '.nrp-mail-form{display:flex;flex-direction:column;gap:14px;padding:20px 24px 8px;box-sizing:border-box}' +
+    '.nrp-mail-row{display:flex;flex-direction:column;gap:6px}' +
+    '.nrp-mail-row label{font-size:12px;font-weight:600;color:var(--ut-component-text-muted-color,#57606a)}' +
+    '.nrp-mail-in{width:100%;box-sizing:border-box;min-height:36px;padding:7px 10px;border:1px solid var(--ut-field-border-color,#c8ccd1);' +
+      'border-radius:6px;font:inherit;font-size:13px;background:var(--ut-field-background-color,#fff);color:inherit;outline:0;' +
+      'transition:border-color .15s,box-shadow .15s}' +
+    '.nrp-mail-in:focus{border-color:var(--ut-palette-primary,#0572ce);box-shadow:0 0 0 3px rgba(5,114,206,.15)}' +
+    '.nrp-mail-in:disabled{opacity:.6}' +
+    'textarea.nrp-mail-in{resize:vertical;min-height:110px;line-height:1.45}' +
+    '.nrp-mail-hint{margin-top:-8px;font-size:11px;color:var(--ut-component-text-muted-color,#57606a)}' +
+    '.nrp-mail-foot{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:6px;' +
+      'background:var(--ut-component-highlight-background-color,#f4f6f8)}' +
+    '.nrp-mail-att{display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--ut-component-text-default-color,#1f2328);overflow-wrap:anywhere}' +
+    '.nrp-mail-att .fa{margin-top:2px;color:var(--ut-component-text-muted-color,#57606a)}' +
+    '.nrp-mail-all{display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer}' +
+    '.nrp-mail-err{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border:1px solid #f1b8b4;border-radius:6px;' +
+      'background:#fdecea;color:#a1261b;font-size:12px;line-height:1.4}.nrp-mail-err:empty{display:none}' +
+    '.nrp-mail-dialog .ui-dialog-buttonpane{padding:12px 24px 16px;border-top:1px solid var(--ut-component-border-color,#e1e4e8);margin-top:12px}';
+  var mailSeq = 0;
+  /* Lista de direcciones: separadas por coma, punto y coma, espacio o salto de línea */
+  function mailList(s) { return String(s || '').split(/[,;\s]+/).filter(Boolean); }
+  function mailOk(a) { return /^[^@\s<>,;"'()[\]\\]+@[^@\s<>,;"'()[\]\\]+\.[A-Za-z]{2,}$/.test(String(a)); }
+  function mailFields(mode) { return MAIL.modes[mode] || null; }
+  function mailB64(blob) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onerror = function () { reject(new Error(NRT('readFile'))); };
+      fr.onload = function () {
+        var b = String(fr.result).replace(/^data:[^,]*,/, ''), parts = [], i;
+        for (i = 0; i < b.length; i += 30000) { parts.push(b.substr(i, 30000)); }
+        resolve(parts);
+      };
+      fr.readAsDataURL(blob);
+    });
+  }
+  /* x05 = EMAIL, x04 = idioma, x01 = { to, cc, bcc, subject, body, files: [{ name, kind }] }, f01..f03 = archivos */
+  function mailSend(list, f, ajaxId) {
+    return Promise.all(list.map(function (o) { return mailB64(pvBlob(o)); })).then(function (parts) {
+      var q = { x05: 'EMAIL', x04: LANG, x01: JSON.stringify({ to: f.to, cc: f.cc || '', bcc: f.bcc || '', subject: f.subject, body: f.body,
+                files: list.map(function (o) { return { name: o.name, kind: o.kind === 'docx-template' ? 'docx' : o.kind }; }) }) };
+      parts.forEach(function (p, i) { q['f0' + (i + 1)] = p; });
+      return new Promise(function (resolve, reject) {
+        apex.server.plugin(ajaxId, q, { dataType: 'json' }).then(function (r) {
+          if (!r || !r.ok) { reject(new Error((r && r.msg) || NRT('mailFail'))); return; }
+          resolve(r);
+        }, function (x, s, e) { reject(new Error(NRT('commErr', e || s))); });
+      });
+    });
+  }
+  function mailOpen(items, cur, mo) {
+    var $ = apex.jQuery, fields = mailFields(mo.email), o = items[cur], inp = {}, all = null, busyM = false, $d;
+    var form = pvEl(document, 'form', 'nrp-mail-form'), err = pvEl(document, 'div', 'nrp-mail-err'), seq = ++mailSeq;
+    form.setAttribute('novalidate', '');
+    err.setAttribute('role', 'alert');
+    form.appendChild(err);   /* el error va arriba: siempre visible */
+    function row(key, label, el) {
+      var w = pvEl(document, 'div', 'nrp-mail-row'), l = pvEl(document, 'label', null, label);
+      el.id = 'nrp-mail-' + seq + '-' + key; l.htmlFor = el.id;
+      w.appendChild(l); w.appendChild(el); form.appendChild(w);
+      return el;
+    }
+    fields.forEach(function (k) {
+      var e = pvEl(document, 'input', 'nrp-mail-in');
+      e.type = 'text'; e.setAttribute('inputmode', 'email'); e.setAttribute('autocomplete', 'email'); e.spellcheck = false;
+      inp[k] = row(k, NRT('mail_' + k), e);
+    });
+    form.appendChild(pvEl(document, 'div', 'nrp-mail-hint', NRT('mailHint')));
+    inp.subject = row('subject', NRT('mailSubject'), pvEl(document, 'input', 'nrp-mail-in'));
+    inp.subject.type = 'text'; inp.subject.maxLength = 200; inp.subject.value = String(o.name).replace(/\.[^.]+$/, '');
+    inp.body = row('body', NRT('mailBody'), pvEl(document, 'textarea', 'nrp-mail-in'));
+    inp.body.rows = 6; inp.body.maxLength = MAIL.maxBody;
+    var foot = pvEl(document, 'div', 'nrp-mail-foot'), att = pvEl(document, 'div', 'nrp-mail-att'), attTxt = pvEl(document, 'span', null, o.name);
+    att.appendChild(pvEl(document, 'span', 'fa fa-paperclip')); att.appendChild(attTxt);
+    foot.appendChild(att);
+    if (items.length > 1) {
+      var lb = pvEl(document, 'label', 'nrp-mail-all');
+      all = pvEl(document, 'input'); all.type = 'checkbox';
+      lb.appendChild(all); lb.appendChild(document.createTextNode(NRT('mailAll')));
+      all.addEventListener('change', function () {
+        attTxt.textContent = (all.checked ? items : [o]).map(function (x) { return x.name; }).join(', ');
+      });
+      foot.appendChild(lb);
+    }
+    form.appendChild(foot);
+    function fail(m, el) {
+      err.textContent = '';
+      err.appendChild(pvEl(document, 'span', 'fa fa-exclamation-circle'));
+      err.appendChild(pvEl(document, 'span', null, m));
+      if (err.scrollIntoView) { err.scrollIntoView({ block: 'nearest' }); }
+      if (el) { el.focus(); }
+    }
+    function lock(on) {
+      busyM = on;
+      var bs = $d.parent().find('.ui-dialog-buttonpane button');
+      bs.prop('disabled', on);
+      bs.last().text(NRT(on ? 'mailSending' : 'mailSend'));
+      Object.keys(inp).forEach(function (k) { inp[k].disabled = on; });
+      if (all) { all.disabled = on; }
+    }
+    function send() {
+      if (busyM) { return; }
+      err.textContent = '';
+      var f = { subject: inp.subject.value.trim(), body: inp.body.value }, n = 0, bad = null;
+      fields.forEach(function (k) {
+        var l = mailList(inp[k].value);
+        n += l.length;
+        l.forEach(function (a) { if (!bad && !mailOk(a)) { bad = { a: a, el: inp[k] }; } });
+        f[k] = l.join(',');
+      });
+      if (!f.to) { fail(NRT('mailToReq'), inp.to); return; }
+      if (bad) { fail(NRT('mailBad', bad.a), bad.el); return; }
+      if (n > MAIL.maxRcpt) { fail(NRT('mailMax', MAIL.maxRcpt)); return; }
+      if (!f.subject) { fail(NRT('mailSubjReq'), inp.subject); return; }
+      var list = all && all.checked ? items : [o];
+      if (list.reduce(function (s, x) { return s + pvBlob(x).size; }, 0) > MAIL.maxMB * 1048576) { fail(NRT('mailSize', MAIL.maxMB)); return; }
+      lock(true);
+      var sp = apex.util && apex.util.showSpinner ? apex.util.showSpinner($d.parent()) : null;
+      fire('email-start', { to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject });
+      mailSend(list, f, mo.ajaxIdentifier).then(function (r) {
+        if (sp) { sp.remove(); sp = null; }
+        busyM = false;
+        $d.dialog('close');
+        okMsg(NRT('mailSent', f.to.split(',').join(', ')));
+        fire('email-sent', { to: f.to, cc: f.cc, bcc: f.bcc, subject: f.subject, files: list.map(function (x) { return x.name; }), id: r.id });
+      }, function (e) {
+        if (sp) { sp.remove(); }
+        lock(false);
+        fail(NRT('mailErr', e.message));
+        fire('email-error', { message: e.message });
+      });
+    }
+    form.addEventListener('submit', function (e) { e.preventDefault(); send(); });
+    $d = $(form).dialog({
+      modal: true, title: NRT('mailTitle'), dialogClass: 'nrp-mail-dialog', width: Math.min(window.innerWidth - 40, 560),
+      height: 'auto', maxHeight: window.innerHeight - 40, resizable: false,
+      buttons: [{ text: NRT('mailCancel'), click: function () { if (!busyM) { $d.dialog('close'); } } },
+                { text: NRT('mailSend'), 'class': 'ui-button--hot', click: send }],
+      beforeClose: function () { return !busyM; },
+      close: function () { $d.dialog('destroy').remove(); }
+    });
+    inp.to.focus();
+    return $d;
   }
 
   /* API pública: novaReport.run({...}) */
@@ -4196,7 +4372,7 @@ window.novaReport = (function () {
         okMsg((out.saved && out.saved.msg) || NRT('saved', out.name));
       } else if (preview && out.kind !== 'zip') {
         if (w) { w.close(); }
-        previewOpen(out.kind === 'multi' ? out.items : [out]);
+        previewOpen(out.kind === 'multi' ? out.items : [out], { email: o.email, ajaxIdentifier: o.ajaxIdentifier });
       } else if (out.kind === 'pdf' && openPdf) {
         var url = URL.createObjectURL(new Blob([out.data], { type: MIME.pdf }));
         if (w && !w.closed) { w.location.href = url; } else { window.open(url, '_blank'); }
@@ -4245,7 +4421,7 @@ window.novaReport = (function () {
     var o = { layout: cfg.layout || a.attribute01, format: fmtV, output: out, items: cfg.items || a.attribute04 || '',
               pdfAction: cfg.pdfAction || a.attribute05 || 'open', templateUrl: cfg.templateUrl || a.attribute06,
               message: cfg.message || a.attribute07, params: params, ajaxIdentifier: cfg.ajaxIdentifier || a.ajaxIdentifier,
-              origin: cfg.origin || 'attributes', report: report, save: cfg.save, lang: cfg.lang };
+              origin: cfg.origin || 'attributes', report: report, save: cfg.save, lang: cfg.lang, email: cfg.email };
     if (typeof init === 'function') {
       var r0 = init(o);
       if (r0 === false) { return; }           /* init puede cancelar (p. ej. validación de un formulario) */
@@ -4255,8 +4431,8 @@ window.novaReport = (function () {
     run(o).then(function () { busy = false; }, function () { busy = false; });
   }
 
-  return { version: VERSION, libs: LIBS, run: run, da: da, preview: function (items) { return previewOpen([].concat(items)); }, lang: function () { return LANG; }, build: build, ensure: ensure, layoutLibs: layoutLibs,
+  return { version: VERSION, libs: LIBS, run: run, da: da, preview: function (items, mo) { return previewOpen([].concat(items), mo); }, lang: function () { return LANG; }, build: build, ensure: ensure, layoutLibs: layoutLibs,
            _internals: { IMG: IMG, imgDims: imgDims, tpl: tpl, cond: cond, fmt: fmt, normalize: normalize, contexts: contexts,
                          code128: code128, png1: png1, layoutLibs: layoutLibs,
-                         sha512: sha512, wordLegacyKey: wordLegacyKey, wordHash: wordHash, formName: formName, setLocale: setLocale, T: NRT, words: words } };
+                         sha512: sha512, wordLegacyKey: wordLegacyKey, wordHash: wordHash, formName: formName, setLocale: setLocale, T: NRT, words: words, mailList: mailList, mailOk: mailOk } };
 })();

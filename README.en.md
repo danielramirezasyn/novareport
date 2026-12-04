@@ -1,6 +1,6 @@
 # novaReport — PDF, Excel and Word for Oracle APEX
 
-[![Version](https://img.shields.io/badge/version-1.23.0-1F4E79)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.26.0-1F4E79)](CHANGELOG.md)
 [![APEX](https://img.shields.io/badge/Oracle%20APEX-23.2%2B-C74634)](#requirements)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -45,6 +45,7 @@ The detailed reference ([docs/API.md](docs/API.md), [docs/DISENO.md](docs/DISENO
 | **Protected PDF and attachments** | PDF **password** and permissions (per document) and **append PDFs** stored in a BLOB or in *Static Files* after each document. |
 | **Columns** | **Side-by-side** cells (logo and details, customer and totals, signatures) that look the same in PDF and Word, and become column blocks in Excel. |
 | **Logic in the layout** | Sections and columns shown **conditionally** (`when`), amounts **in words** (Spanish: `MIL DOSCIENTOS BALBOAS CON 50/100`) and value formats. |
+| **Preview and email** | **Preview** output: the report opens in a dialog (PDF, Excel and Word) with **Download** and, when the action enables it, **Send by email** (To, CC, BCC) from the server with `APEX_MAIL`. |
 | **Save on the server** | Besides delivering it, uploads the generated file to a process in your application to **archive it, email it or log the run**. |
 | **Word templates** | Fills a `.docx` built in Word using `{FIELD}` tags and `{#TABLE}…{/TABLE}` loops. |
 | **One file per row** | `data-*` attributes on the link or button become bind variables (`:EMPNO`). |
@@ -158,6 +159,8 @@ select h.empno doc_key, h.change_date, h.position from history h
 | `merge` | One file | One file with all documents (PDF pages, Word sections, one Excel sheet per document) |
 | `preview` | Dialog with the file | Dialog with one file with all documents |
 
+**Send by email** (1.26): with the **Send by Email** attribute enabled, the preview dialog shows a **Send by email** button (To, plus CC / BCC depending on the attribute). The file is sent from the server with `APEX_MAIL`; the instance mail server (SMTP) must be configured.
+
 **Format**: `pdf`, `xlsx`, `docx`, `docx-template` (Word from a template) or `all` (the three of them, in a ZIP).
 
 ### Action attributes
@@ -174,6 +177,8 @@ select h.empno doc_key, h.change_date, h.position from history h
 | **PDF de un documento** | Open in a new tab (with a waiting screen) or download. |
 | **Plantilla Word (URL)** | `.docx` used by `docx-template`. |
 | **Mensaje de espera** | Waiting-screen text. |
+| **Send by Email** | **Send by email** button in the preview: `Disabled`, `To`, `To + CC` or `To + CC + BCC`. |
+| **Email From** | Sender address. Empty: *Application Email From Address* (`&APP_EMAIL.`). |
 | *Initialization JavaScript Code* | Adjust options before running (format chosen on screen, extra parameters, hooks). |
 
 ## Layout cheat sheet

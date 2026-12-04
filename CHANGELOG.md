@@ -1,5 +1,16 @@
 # Cambios
 
+## 1.26.0
+- **Enviar por correo desde la vista previa.** Atributo nuevo **Send by Email** (`email`): `Disabled` (por defecto), `To`, `To + CC` o `To + CC + BCC`. Activo, el diálogo de **Vista previa** trae el botón **Enviar por correo**: un formulario con Para (y CC / CCO según el atributo), Asunto (por defecto, el nombre del archivo) y Mensaje. Con formato `all` permite adjuntar todos los formatos.
+- El archivo que se está viendo sube en base64 al callback AJAX del plugin (`x05 = EMAIL`, archivos en `f01`..`f03`) y se envía con `APEX_MAIL` (`send` + `add_attachment` + `push_queue`).
+- El servidor vuelve a validar todo: que el atributo esté activo, que CC / CCO estén permitidos, las direcciones (hasta 50), el tipo y la firma del archivo (PDF, Excel, Word o ZIP) y el tamaño total (hasta 20 MB). El remitente nunca viene del navegador.
+- Atributo nuevo **Email From** (`email_from`): remitente; acepta sustituciones. Vacío: *Application Email From Address* de la aplicación (`&APP_EMAIL.`). Requiere el servidor de correo (SMTP) de la instancia configurado.
+- Solo se configura en la acción: no hay propiedades nuevas en el diseño (JSON) ni en el Designer.
+- Eventos nuevos: `novareport-email-start`, `novareport-email-sent` (`{ to, cc, bcc, subject, files, id }`) y `novareport-email-error`. API: `novaReport.preview(out, { email, ajaxIdentifier })`.
+- Errores del envío (validación o servidor) arriba del formulario, siempre visibles; el botón pasa a *Enviando…* mientras dura el envío. Si la instancia no tiene SMTP, el mensaje lo indica (`SMTP_HOST_ADDRESS`) en lugar del error de `APEX_MAIL`.
+- Textos del formulario en inglés y español. Sin cambios para acciones existentes: el atributo nuevo arranca en `Disabled`.
+- Variante APEX 23.2: atributos 13 **Send by Email** y 14 **Email From**.
+
 ## 1.25.0
 - Salida nueva **Vista previa** (`preview`): el reporte se muestra en un diálogo de APEX sin descargarlo, con un botón **Descargar**. Con varios documentos muestra un solo archivo con todos (como `merge`); con formato `all`, una pestaña por formato (PDF, Excel, Word).
 - PDF con el visor del navegador; Excel con un lector propio (valores con su formato, negrita, colores, alineación, anchos, celdas combinadas, una pestaña por hoja); Word con docx-preview 0.4.1, cargado bajo demanda como módulo para no reemplazar `window.docx`. Excel y Word se pintan en un `iframe` con `sandbox` sin scripts.

@@ -58,6 +58,8 @@ Desde 1.24 el Builder muestra los atributos en inglés (*SQL Sources*, *Layout (
 | 6 | **PDF de un documento** | `pdf_action` | Lista | `open` | `open`: abre el PDF en una pestaña nueva con pantalla de espera. `download`: lo descarga. |
 | 7 | **Plantilla Word (URL)** | `template_url` | Texto | — | URL del `.docx` usado por `docx-template`. Ver la nota abajo. |
 | 8 | **Wait Message** (Mensaje de espera) | `message` | Texto | — | Texto de la pantalla de espera del PDF. Vacío: `Fetching data…` o `Consultando datos…` según el idioma. |
+| 13 | **Send by Email** | `email` | Lista | `none` | Botón **Enviar por correo** en la vista previa: `none`, `to` (Para), `to_cc` (Para + CC) o `to_cc_bcc` (Para + CC + CCO). Ver [§6.1](#61-enviar-por-correo). |
+| 14 | **Email From** | `email_from` | Texto | — | Remitente. Vacío: *Application Email From Address* (`&APP_EMAIL.`). Acepta sustituciones. |
 | 12 | **Language** | `language` | Lista | `auto` | Idioma de los textos propios del plugin: `auto` (español si la sesión de APEX está en español; inglés en los demás casos), `en` o `es`. `"lang"` en el diseño tiene prioridad. Ver [DISENO.md](DISENO.md#idioma-y-formato-regional). |
 | — | *Initialization JavaScript Code* | estándar de APEX | Función JS | — | Permite modificar las opciones antes de ejecutar. Ver [§8](#8-código-de-inicialización). |
 
@@ -260,6 +262,18 @@ select empno, ename,
 - Nombres repetidos dentro del ZIP reciben sufijo `_2`, `_3`…
 - En el nombre del ZIP está disponible `{PARAM.FORMATO}` / `{FORMATO}`: `pdf`, `excel`, `word` o `todos`.
 
+### 6.1 Enviar por correo
+
+Desde 1.26. Con el atributo **Send by Email** distinto de `none`, el diálogo de `preview` trae el botón **Enviar por correo** junto a **Descargar**. El formulario pide:
+
+- **Para** y, según el atributo, **CC** y **CCO**. Varias direcciones separadas por coma o punto y coma; hasta 50 en total.
+- **Asunto** (por defecto, el nombre del archivo) y **Mensaje** (texto, hasta 4000 caracteres).
+- Con formato `all`: **Adjuntar todos los formatos**. Si no, se adjunta el archivo de la pestaña activa.
+
+El archivo sube en base64 al callback AJAX del plugin y se envía con `APEX_MAIL.SEND`, `ADD_ATTACHMENT` y `PUSH_QUEUE`. El servidor valida que el atributo esté activo y permita CC / CCO, las direcciones, el tipo de archivo (PDF, Excel, Word o ZIP, comprobando su firma) y el tamaño total (20 MB, `c_mail_max_bytes`). El remitente sale del atributo **Email From** o de *Application Email From Address*; nunca del navegador. Requiere el servidor de correo de la instancia (en Autonomous Database, OCI Email Delivery con un remitente aprobado).
+
+No se configura desde el diseño (JSON) ni desde el Designer. Desde la API: `novaReport.preview(out, { email: 'to_cc', ajaxIdentifier: '…' })` (el servidor aplica igualmente el atributo de la acción dueña del `ajaxIdentifier`).
+
 ## 7. API JavaScript
 
 El archivo `novareport.js` define el objeto global `window.novaReport`.
@@ -412,6 +426,10 @@ Se disparan en `document` con `apex.event.trigger`. Puede escucharlos con una Ac
 | `novareport-saved` | `{ name, kind, response }` | Al guardar en el servidor (`save`) |
 | `novareport-end` | `{ name, count, files }` | Al entregar el archivo |
 | `novareport-error` | `{ message }` | Si falla |
+| `novareport-preview-close` | `{}` | Al cerrar el diálogo de vista previa |
+| `novareport-email-start` | `{ to, cc, bcc, subject }` | Al enviar el formulario de correo (1.26) |
+| `novareport-email-sent` | `{ to, cc, bcc, subject, files, id }` | Correo encolado y enviado (`id` de `APEX_MAIL`) |
+| `novareport-email-error` | `{ message }` | Si el envío falla |
 
 ```js
 $(document).on('novareport-end', function (e, d) { apex.message.showPageSuccess('Generado: ' + d.name); });
@@ -429,6 +447,8 @@ Mientras una acción está en curso, los clics nuevos en cualquier acción novaR
 | `x02` | `Y` si la salida es `zip` (se ejecutan las fuentes `summary`), si no `N` |
 | `x04` | Idioma resuelto por el navegador (`en` o `es`) para los mensajes de error del servidor (1.24) |
 | `pageItems` | **Ítems a enviar** |
+
+**Envío por correo** (1.26): `x05 = EMAIL`, `x04` = idioma, `x01` = `{ "to", "cc", "bcc", "subject", "body", "files": [{ "name", "kind" }] }` y cada archivo en base64 en `f01`, `f02` y `f03` (trozos de 30 000). Respuesta: `{ "ok": true, "id": 123 }`.
 
 **Respuesta correcta:**
 
@@ -480,11 +500,18 @@ El prefijo `ORA-nnnnn:` del primer error se elimina antes de mostrarlo.
 | `La consulta del reporte debe devolver las columnas LAYOUT y/o SOURCES.` | Faltan los alias reconocidos. |
 | `La columna LAYOUT no es un JSON válido: …` | JSON mal formado en la tabla. |
 | `Falta el diseño: la consulta del reporte no devolvió LAYOUT y el atributo Diseño está vacío.` | Origen `query` sin diseño en ninguno de los dos lados. |
+| `El envío por correo no está habilitado en esta acción.` | Petición de correo con **Send by Email** en `none`. |
+| `La acción no permite copia (CC / CCO).` | CC o CCO con un modo que no los permite. |
+| `Dirección de correo inválida: …` / `Máximo 50 destinatarios.` | Validación de destinatarios. |
+| `Configure el remitente: …` | **Email From** vacío y la aplicación sin *Application Email From Address*. |
+| `Tipo de archivo no permitido.` / `Los adjuntos superan el máximo de 20 MB.` | Adjunto que no es PDF, Excel, Word o ZIP, o demasiado grande. |
+| `El servidor de correo (SMTP) de la instancia de APEX no está configurado (SMTP_HOST_ADDRESS).` | Falta configurar el SMTP de la instancia. |
 
 ## 12. Límites
 
 | Límite | Valor | Dónde |
 |---|---|---|
+| Correo | 50 destinatarios y 20 MB de adjuntos | `c_mail_max_rcpt` y `c_mail_max_bytes` en `plugin.plsql` |
 | Filas por petición | **250,000** en total, sumando todas las fuentes | `c_max_rows` en `plugin.plsql` |
 | Documentos por lote | `batch.maxDocs` (sin límite si no se define) | Diseño |
 | Documentos por bloque | `batch.chunkSize` (defecto 5) | Diseño. Bloques chicos mantienen la página receptiva. |
@@ -504,4 +531,5 @@ El prefijo `ORA-nnnnn:` del primer error se elimina antes de mostrarlo.
 - Un `data-*` no puede reemplazar un ítem de APEX: si el bind existe como ítem, siempre se usa el valor de sesión. Para valores sensibles use ítems con *Session State Protection*.
 - Las consultas corren con los privilegios del esquema de análisis de la aplicación, igual que cualquier región.
 - Con el origen Consulta, el SQL guardado en su tabla se ejecuta igual que el de los atributos: restrinja la escritura en esa tabla a los desarrolladores.
+- **Enviar por correo** (1.26): el servidor vuelve a validar el atributo, los destinatarios, el tipo, la firma y el tamaño del archivo, y fija el remitente. Los destinatarios los escribe el usuario: habilítelo solo en páginas con usuarios autenticados.
 - Las librerías se cargan desde cdnjs y jsDelivr. Si su política lo exige, sírvalas localmente ([§7](#librerías-locales-sin-internet)).

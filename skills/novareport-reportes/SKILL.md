@@ -64,7 +64,7 @@ select count(*) clientes, sum(saldo) saldo_total from clientes
 - **`DOCS` debe traer `DOC_KEY`.** Una fila de `DOCS` = un documento. Otra fuente con `DOC_KEY` se reparte por documento; sin `DOC_KEY` se comparte entera en todos.
 - **Filtra las fuentes hijas igual que `DOCS`**: el reparto por `DOC_KEY` ocurre en el navegador, así que una fuente hija sin filtro trae toda la tabla.
 - `DATE` llega como `DD/MM/YYYY` **sin hora**. Si se necesita la hora: `to_char(f, 'DD/MM/YYYY HH24:MI') alias` (llega como texto).
-- Fechas en texto con formato propio (`15-Oct-26`, `17 de octubre de 2026`): `to_char` en SQL; no hay formato de fecha configurable en el diseño.
+- Fechas en texto con formato propio (`15-Oct-26`, `17 de octubre de 2026`): `to_char` en SQL. Para cambiar el formato de **todas** las fechas y los separadores de números del documento use `locale` en el diseño (`"es-ES"` o `{ "decimal": ",", "thousands": ".", "date": "dd-mon-yyyy" }`).
 - `NUMBER` llega como número: no lo conviertas a texto con `to_char` si se va a sumar, formatear o exportar a Excel.
 - `BLOB` (PNG/JPG) llega en base64, para `imagen` con `field`.
 - Binds: ítems de página/aplicación (`:P5_ID`, `:APP_USER`) toman el valor de sesión. Cualquier otro (`:ID_CLIENTE`) viene del atributo `data-id-cliente` del elemento que se pulsó, siempre como **texto** o `NULL`. Usa el patrón `(:X is null or col = :X)` para que la misma acción sirva para uno o todos.
@@ -77,10 +77,12 @@ select count(*) clientes, sum(saldo) saldo_total from clientes
 
 - **JSON estricto**: sin comentarios, sin comas finales, comillas dobles. Valida con `JSON.parse`.
 - Medidas en **mm**, letras en **pt**. Página `letter` por defecto; margen 8 mm (PDF).
-- Estructura: `page`, `title`, `fileName`, `emptyMessage`, `watermark`, `sections`, `footer`, `defs`, `xlsx`, `batch`, `save`, `form`.
+- Estructura: `page`, `title`, `fileName`, `emptyMessage`, `watermark`, `sections`, `footer`, `defs`, `xlsx`, `batch`, `save`, `form`, `lang`, `locale`, `pageHeader`, `pdf`, `append`.
+- Idioma: `"lang": "en" | "es"` fija el idioma de los textos propios del plugin (`Totales`/`Totals`, `Sí`/`Yes`, *Página X de Y*). Sin `lang` se usa el atributo **Language** o la sesión de APEX (inglés por defecto). Las secciones aceptan alias en inglés (`table`, `details`, `text`…); en un mismo diseño usa un solo estilo de nombres.
+- Tamaños de página: `letter`, `legal`, `a4`, `a3`, `a5`, `b5`, `tabloid`, `executive` en los tres formatos; tamaño propio `[ancho, alto]` en mm para PDF y Word.
 - Secciones disponibles: `header`, `tarjetas`, `ficha`, `tabla`, `alerta`, `texto`, `imagen`, `grafico`, `codigo`, `formulario`, `linea`, `columnas`, `espacio`, `salto`. No hay otras.
 - Plantillas `{...}`: `{COL}` (fila de la sección → documento → parámetro), `{FUENTE.COL}` (primera fila de otra fuente), `{DOC.COL}`, `{PARAM.X}`, `{COL|money}`, `{NOW}`, `{TODAY}`. `{PAGE}`/`{PAGES}` **solo en `footer`**. `{COUNT}` solo en `totalsLabel`, `breakTitle`, `breakLabel`.
-- Formatos (`fmt` o `|fmt`): `money`, `num:N`, `int`, `pct`/`pct:N` (no multiplica por 100), `date`, `upper`, `lower`, `yn`, `letras`, `letras:SINGULAR/PLURAL`, `mask:` máscara estilo Excel (`mask:B/. #,##0.00;(B/. #,##0.00);"-"`, `%` sí multiplica por 100; con coma decimal `B/. #.##0,00`), `ora:` modelo de `TO_CHAR` (`ora:FML999G990D00;nls=,.;cur='B/. '`, admite `PR`, `MI`, `S`, `B`, `FM`). Nada más.
+- Formatos (`fmt` o `|fmt`): `money`, `num:N`, `int`, `pct`/`pct:N` (no multiplica por 100), `date`, `upper`, `lower`, `yn`, `letras`, `letras:SINGULAR/PLURAL`, `words` / `words:DOLLAR/DOLLARS` (en inglés), `mask:` máscara estilo Excel (`mask:B/. #,##0.00;(B/. #,##0.00);"-"`, `%` sí multiplica por 100; con coma decimal `B/. #.##0,00`), `ora:` modelo de `TO_CHAR` (`ora:FML999G990D00;nls=,.;cur='B/. '`, admite `PR`, `MI`, `S`, `B`, `FM`). Nada más.
 - Usa `fmt` en la propiedad cuando el valor es un solo marcador (`"value": "{SALDO}", "fmt": "money"`): así Excel recibe un número real. `{SALDO|money}` dentro de un texto queda como texto.
 - Condiciones (`when`, `filter`, `rowStyle`, `cellStyle`): `==`, `!=`, `>`, `<`, `>=`, `<=`, `COL` (tiene valor), `!COL`, `&&`, `||`. **Sin paréntesis.** Literales entre comillas simples: `"ESTADO == 'A'"`. Parámetros: `"PARAM.FINAL == 'S'"`.
 - `when` en una sección o columna se evalúa **por documento**; en `alerta`, por fila de su `source`.
@@ -157,7 +159,7 @@ Sin Node: revisa a mano que cada `source`, `{COL}` y `col` del diseño exista co
 
 Incluye solo lo necesario para instalarlo:
 
-1. **Acción Dinámica**: evento y elemento (botón / enlace con selector jQuery y *Event Scope* = Dynamic), acción *NovaCode Report*, **Formato** (`pdf`, `xlsx`, `docx`, `docx-template`, `all`), **Salida** (`file`, `zip`, `merge`), **Ítems a enviar**.
+1. **Acción Dinámica**: evento y elemento (botón / enlace con selector jQuery y *Event Scope* = Dynamic), acción *NovaCode Report*, **Formato** (`pdf`, `xlsx`, `docx`, `docx-template`, `all`), **Salida** (`file`, `zip`, `merge`, `preview`), **Ítems a enviar**. Con `preview` (diálogo con el archivo), indicar si se habilita **Send by Email** (`To`, `To + CC`, `To + CC + BCC`) y el remitente (**Email From**; vacío usa *Application Email From Address*); requiere el SMTP de la instancia configurado.
 2. **Parámetros**: cada bind no-ítem y el `data-*` que lo alimenta (`:ID_CLIENTE` ← `data-id-cliente`). Si es un enlace por fila, la columna HTML del reporte (con *Escape special characters* = No).
 3. **Archivos estáticos** a subir (logos, plantilla .docx).
 4. **Supuestos** sobre tablas/columnas que el usuario debe confirmar.

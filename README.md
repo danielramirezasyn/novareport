@@ -1,6 +1,6 @@
 # novaReport — PDF, Excel y Word para Oracle APEX
 
-[![Versión](https://img.shields.io/badge/versión-1.23.0-1F4E79)](CHANGELOG.md)
+[![Versión](https://img.shields.io/badge/versión-1.26.0-1F4E79)](CHANGELOG.md)
 [![APEX](https://img.shields.io/badge/Oracle%20APEX-23.2%2B-C74634)](#requisitos)
 [![Licencia](https://img.shields.io/badge/licencia-MIT-green)](LICENSE)
 
@@ -43,6 +43,7 @@ El servidor solo ejecuta las consultas; el documento se arma en el navegador con
 | **PDF protegido y anexos** | **Contraseña** y permisos del PDF (por documento) y **anexar PDFs** guardados en BLOB o en *Static Files* al final de cada documento. |
 | **Columnas** | Casillas **lado a lado** (logo y datos, cliente y totales, firmas) que se ven igual en PDF y Word, y como bloques de columnas en Excel. |
 | **Lógica en el diseño** | Secciones y columnas que aparecen **según condiciones** (`when`), montos **en letras** (`MIL DOSCIENTOS BALBOAS CON 50/100`) y formatos de valor. |
+| **Vista previa y correo** | Salida **Vista previa**: el reporte se abre en un diálogo (PDF, Excel y Word) con **Descargar** y, si la acción lo habilita, **Enviar por correo** (Para, CC, CCO) desde el servidor con `APEX_MAIL`. |
 | **Guardar en el servidor** | Además de entregarlo, sube el archivo generado a un proceso de su aplicación para **archivarlo, enviarlo por correo o registrar la ejecución**. |
 | **Plantillas Word** | Llena un `.docx` hecho en Word con `{CAMPO}` y bucles `{#TABLA}…{/TABLA}`. |
 | **Un archivo por fila** | Los atributos `data-*` del enlace o botón se convierten en binds (`:EMPNO`). |
@@ -151,6 +152,8 @@ Con salida **ZIP** obtiene un archivo por empleado; con **Un solo archivo**, tod
 | **Un solo archivo** (`merge`) | Un archivo | Un archivo con todos |
 | **Vista previa** (`preview`) | Diálogo con el archivo | Diálogo con un archivo con todos |
 
+**Enviar por correo** (1.26): con el atributo **Send by Email** activo, el diálogo de vista previa trae el botón **Enviar por correo** (Para, y CC / CCO según el atributo). El archivo se envía desde el servidor con `APEX_MAIL`; requiere el SMTP de la instancia configurado.
+
 **Formato**: `pdf`, `xlsx`, `docx`, `docx-template` (Word desde plantilla) o `all` (los tres, en ZIP).
 
 ### Atributos de la acción
@@ -167,6 +170,8 @@ Con salida **ZIP** obtiene un archivo por empleado; con **Un solo archivo**, tod
 | **PDF de un documento** | Abrir en pestaña nueva o descargar. |
 | **Plantilla Word (URL)** | `.docx` para `docx-template`. |
 | **Mensaje de espera** | Texto mientras se consulta. |
+| **Send by Email** | Botón **Enviar por correo** en la vista previa: `Disabled`, `To`, `To + CC` o `To + CC + BCC`. |
+| **Email From** | Remitente del correo. Vacío: *Application Email From Address* (`&APP_EMAIL.`). |
 | *Initialization JavaScript Code* | Ajustar opciones antes de ejecutar (formato elegido en pantalla, parámetros extra, *hooks*). |
 
 ## Ejemplos
@@ -229,6 +234,7 @@ test/        Prueba en Node que genera todos los ejemplos sin APEX
 - Las **consultas se ejecutan en el servidor**; su texto nunca llega al navegador.
 - Los valores **`data-*` vienen del navegador y el usuario puede cambiarlos**. Cada consulta debe validar el acceso, por ejemplo filtrando por `:APP_USER` o por ítems de sesión protegidos.
 - Un `data-*` no puede reemplazar un ítem de APEX con el mismo nombre: el ítem siempre toma el valor de sesión.
+- **Enviar por correo**: el servidor valida el atributo, los destinatarios, el tipo y el tamaño del archivo, y fija el remitente. Los destinatarios los escribe el usuario: actívelo solo en páginas con usuarios autenticados.
 - Detalle en [API.md §13](docs/API.md#13-seguridad).
 
 ## Problemas conocidos y limitaciones

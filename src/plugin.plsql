@@ -1,5 +1,8 @@
 -- novaReport: código PL/SQL del plugin (render + ajax)
 c_max_rows constant pls_integer := 250000;
+-- 1.26: límites del envío por correo (destinatarios y tamaño total de los adjuntos)
+c_mail_max_rcpt  constant pls_integer := 50;
+c_mail_max_bytes constant pls_integer := 20 * 1024 * 1024;
 -- 1.24: idioma de los mensajes del servidor ('es' | 'en'); lo fija ajax
 g_nr_lang varchar2(2) := 'en';
 
@@ -318,6 +321,162 @@ exception
         raise;
 end nr_write_json;
 
+-- 1.26: enviar por correo desde la vista previa (APEX_MAIL).
+-- Atributo "email": none | to | to_cc | to_cc_bcc; "email_from": remitente (vacío: Application Email From Address).
+-- El navegador envía x01 = { to, cc, bcc, subject, body, files: [{ name, kind }] } y los archivos en base64 en f01..f03.
+
+-- Valida una lista de direcciones (coma, punto y coma o espacios) y la devuelve separada por comas
+function nr_mail_list(p_list in varchar2, p_count in out pls_integer) return varchar2 is
+    l_out varchar2(32767);
+    l_a   varchar2(320);
+begin
+    for i in 1 .. regexp_count(nvl(p_list, ' '), '[^,;[:space:]]+') loop
+        l_a := regexp_substr(p_list, '[^,;[:space:]]+', 1, i);
+        if length(l_a) > 254 or not regexp_like(l_a, '^[^@[:space:]<>,;"''()\\]+@[^@[:space:]<>,;"''()\\]+\.[A-Za-z]{2,}$') then
+            raise_application_error(-20021, nr_t('Dirección de correo inválida: ', 'Invalid email address: ') || substr(l_a, 1, 100));
+        end if;
+        p_count := p_count + 1;
+        l_out := l_out || case when l_out is not null then ',' end || l_a;
+    end loop;
+    return l_out;
+end nr_mail_list;
+
+procedure nr_mail(p_mode in varchar2, p_from in varchar2) is
+    l_req   json_object_t;
+    l_files json_array_t;
+    l_file  json_object_t;
+    l_n     pls_integer := 0;
+    l_to    varchar2(32767);
+    l_cc    varchar2(32767);
+    l_bcc   varchar2(32767);
+    l_subj  varchar2(4000);
+    l_body  varchar2(32767);
+    l_from  varchar2(4000) := trim(p_from);
+    l_id    number;
+    l_b64   clob;
+    l_blob  blob;
+    l_tot   number := 0;
+    l_kind  varchar2(10);
+    l_name  varchar2(400);
+    l_mime  varchar2(200);
+    l_head  raw(4);
+    l_parts apex_application_global.vc_arr2;
+    type t_blobs is table of blob index by pls_integer;
+    l_blobs t_blobs;
+    type t_names is table of varchar2(400) index by pls_integer;
+    l_names t_names;
+    l_mimes t_names;
+begin
+    if nvl(p_mode, 'none') not in ('to', 'to_cc', 'to_cc_bcc') then
+        raise_application_error(-20020, nr_t('El envío por correo no está habilitado en esta acción.', 'Sending by email is not enabled on this action.'));
+    end if;
+    l_req := json_object_t.parse(apex_application.g_x01);
+    l_to  := nr_mail_list(l_req.get_string('to'), l_n);
+    l_cc  := nr_mail_list(l_req.get_string('cc'), l_n);
+    l_bcc := nr_mail_list(l_req.get_string('bcc'), l_n);
+    if l_to is null then
+        raise_application_error(-20022, nr_t('Indique al menos un destinatario en Para.', 'Enter at least one recipient in To.'));
+    end if;
+    if (l_cc is not null and p_mode = 'to') or (l_bcc is not null and p_mode <> 'to_cc_bcc') then
+        raise_application_error(-20023, nr_t('La acción no permite copia (CC / CCO).', 'The action does not allow copies (CC / BCC).'));
+    end if;
+    if l_n > c_mail_max_rcpt then
+        raise_application_error(-20024, nr_t('Máximo ' || c_mail_max_rcpt || ' destinatarios.', 'Maximum ' || c_mail_max_rcpt || ' recipients.'));
+    end if;
+    l_subj := substr(regexp_replace(trim(l_req.get_string('subject')), '[[:cntrl:]]', ' '), 1, 200);
+    if l_subj is null then
+        raise_application_error(-20025, nr_t('Indique el asunto.', 'Enter the subject.'));
+    end if;
+    l_body := substr(l_req.get_string('body'), 1, 4000);
+    if l_from is null then
+        l_from := trim(apex_plugin_util.replace_substitutions(p_value => '&APP_EMAIL.', p_escape => false));
+    end if;
+    if l_from is null or l_from = '&APP_EMAIL.' then
+        raise_application_error(-20026, nr_t('Configure el remitente: atributo "Email From" de la acción o "Application Email From Address" de la aplicación.',
+                                             'Configure the sender: "Email From" attribute of the action or the application''s "Application Email From Address".'));
+    end if;
+
+    -- Archivos: f01..f03, tipo y firma verificados (PDF: %PDF; Excel, Word y ZIP: PK)
+    l_files := l_req.get_array('files');
+    if l_files is null or l_files.get_size = 0 or l_files.get_size > 3 then
+        raise_application_error(-20027, nr_t('No hay archivo para adjuntar.', 'There is no file to attach.'));
+    end if;
+    for i in 0 .. l_files.get_size - 1 loop
+        l_file := treat(l_files.get(i) as json_object_t);
+        l_kind := lower(l_file.get_string('kind'));
+        l_mime := case l_kind
+                      when 'pdf'  then 'application/pdf'
+                      when 'xlsx' then 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                      when 'docx' then 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                      when 'zip'  then 'application/zip'
+                  end;
+        if l_mime is null then
+            raise_application_error(-20028, nr_t('Tipo de archivo no permitido.', 'File type not allowed.'));
+        end if;
+        if i = 0 then
+            l_parts := apex_application.g_f01;
+        elsif i = 1 then
+            l_parts := apex_application.g_f02;
+        else
+            l_parts := apex_application.g_f03;
+        end if;
+        dbms_lob.createtemporary(l_b64, true);
+        for p in 1 .. l_parts.count loop
+            if l_parts(p) is not null then
+                dbms_lob.writeappend(l_b64, length(l_parts(p)), l_parts(p));
+            end if;
+        end loop;
+        if dbms_lob.getlength(l_b64) = 0 then
+            raise_application_error(-20027, nr_t('No hay archivo para adjuntar.', 'There is no file to attach.'));
+        end if;
+        l_blob := apex_web_service.clobbase642blob(l_b64);
+        dbms_lob.freetemporary(l_b64);
+        l_tot  := l_tot + dbms_lob.getlength(l_blob);
+        if l_tot > c_mail_max_bytes then
+            raise_application_error(-20029, nr_t('Los adjuntos superan el máximo de ' || c_mail_max_bytes / 1048576 || ' MB.',
+                                                 'The attachments exceed the maximum of ' || c_mail_max_bytes / 1048576 || ' MB.'));
+        end if;
+        l_head := dbms_lob.substr(l_blob, 4, 1);
+        if (l_kind = 'pdf' and l_head <> hextoraw('25504446')) or (l_kind <> 'pdf' and l_head <> hextoraw('504B0304')) then
+            raise_application_error(-20028, nr_t('Tipo de archivo no permitido.', 'File type not allowed.'));
+        end if;
+        -- Nombre sin rutas ni caracteres de control; la extensión la decide el tipo
+        l_name := substr(ltrim(regexp_replace(regexp_replace(nvl(l_file.get_string('name'), 'report'), '[\/:*?"<>|[:cntrl:]]', '_'),
+                                        '\.(pdf|xlsx|docx|zip)$', '', 1, 1, 'i'), '. '), 1, 180);
+        l_names(i + 1) := nvl(l_name, 'report') || '.' || l_kind;
+        l_mimes(i + 1) := l_mime;
+        l_blobs(i + 1) := l_blob;
+    end loop;
+
+    begin
+    l_id := apex_mail.send(
+                p_to        => l_to,
+                p_cc        => l_cc,
+                p_bcc       => l_bcc,
+                p_from      => l_from,
+                p_subj      => l_subj,
+                p_body      => nvl(l_body, ' '),
+                p_body_html => '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;white-space:pre-wrap">'
+                               || apex_escape.html(l_body) || '</div>');
+    for i in 1 .. l_blobs.count loop
+        apex_mail.add_attachment(p_mail_id => l_id, p_attachment => l_blobs(i), p_filename => l_names(i), p_mime_type => l_mimes(i));
+    end loop;
+    apex_mail.push_queue;
+    exception
+        when others then
+            if sqlerrm like '%SMTP_HOST_ADDRESS%' then
+                raise_application_error(-20030, nr_t('El servidor de correo (SMTP) de la instancia de APEX no está configurado (SMTP_HOST_ADDRESS).',
+                                                     'The APEX instance mail server (SMTP) is not configured (SMTP_HOST_ADDRESS).'));
+            end if;
+            raise;
+    end;
+
+    apex_json.open_object;
+    apex_json.write('ok', true);
+    apex_json.write('id', l_id);
+    apex_json.close_object;
+end nr_mail;
+
 function render(p_dynamic_action in apex_plugin.t_dynamic_action,
                 p_plugin         in apex_plugin.t_plugin)
     return apex_plugin.t_dynamic_action_render_result is
@@ -339,6 +498,7 @@ begin
     l_r.function_param.put('message',     p_dynamic_action.attributes.get_varchar2('message'));
     l_r.function_param.put('origin',      nvl(p_dynamic_action.attributes.get_varchar2('origin'), 'attributes'));
     l_r.function_param.put('lang',        nvl(p_dynamic_action.attributes.get_varchar2('language'), 'auto'));
+    l_r.function_param.put('email',       nvl(p_dynamic_action.attributes.get_varchar2('email'), 'none'));
     if l_init is not null then
         l_r.function_param.put_function(p_key => 'init', p_code => l_init, p_type => apex_javascript.c_type_function);
     end if;
@@ -358,7 +518,12 @@ function ajax(p_dynamic_action in apex_plugin.t_dynamic_action,
 begin
     g_nr_lang := nr_lang(p_dynamic_action.attributes.get_varchar2('language'));
     begin
-        if nvl(p_dynamic_action.attributes.get_varchar2('origin'), 'attributes') = 'resolver' then
+        if apex_application.g_x05 = 'EMAIL' then
+            -- 1.26: enviar por correo el archivo de la vista previa
+            apex_json.initialize_clob_output;
+            nr_mail(p_mode => p_dynamic_action.attributes.get_varchar2('email'),
+                    p_from => p_dynamic_action.attributes.get_varchar2('email_from'));
+        elsif nvl(p_dynamic_action.attributes.get_varchar2('origin'), 'attributes') = 'resolver' then
             -- Nunca se acepta SQL ni diseño del navegador: solo ID (x03) + parámetros (x01)
             l_res := nr_resolve(p_fn     => p_dynamic_action.attributes.get_varchar2('resolver'),
                                 p_id     => apex_application.g_x03,

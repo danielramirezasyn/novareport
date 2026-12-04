@@ -68,12 +68,45 @@ La función valida acceso y parámetros (levanta un error si no corresponde) y d
 
 Los `params` devueltos llegan al diseño como `{PARAM.X}`. El protocolo AJAX agrega `x03` = ID y la respuesta incluye `layout`, `params` y `templateUrl`.
 
-El plugin no crea ni exige tablas: cualquier función con este contrato sirve. Una implementación típica guarda las plantillas en una tabla, verifica que el reporte esté publicado y que el usuario tenga acceso (por roles), y valida cada parámetro (obligatorio, número, fecha, valor de lista). [novaReport Designer](../../../README.md#novareport-designer) trae una implementación completa de este tipo.
+El plugin no crea ni exige tablas: cualquier función con este contrato sirve. Una implementación típica guarda las plantillas en una tabla, verifica que el reporte esté publicado y que el usuario tenga acceso (por roles), y valida cada parámetro (obligatorio, número, fecha, valor de lista). [novaReport Designer](../README.md#novareport-designer) trae una implementación completa de este tipo.
 
 ```javascript
 // Initialization JavaScript Code: armar ID y parámetros; devolver false cancela
 function (o) { o.report = 21; o.params = { CUENTA: $v('P5_CUENTA') }; return o; }
 ```
+
+### 3.2 Origen "Consulta"
+
+Con **Origen** = `query` el diseño y/o las fuentes SQL se leen de **una tabla suya** (CLOB, sin el límite de 4000 caracteres). No hace falta función, resolver ni el Designer: solo una consulta en el atributo **Consulta del reporte** que devuelva **una fila**.
+
+```sql
+-- Tabla de ejemplo (el nombre y las columnas son libres)
+create table mis_reportes (
+  codigo  varchar2(50) primary key,
+  layout  clob check (layout is json),
+  fuentes clob
+);
+```
+
+```sql
+-- Atributo "Consulta del reporte"
+select layout, fuentes as sources
+  from mis_reportes
+ where codigo = :P5_REPORTE
+```
+
+| Columna (alias) | Contenido | Si no viene |
+|---|---|---|
+| `LAYOUT` | Diseño JSON | Se usa el atributo **Diseño (JSON)** |
+| `SOURCES` | Fuentes SQL con líneas `--@NOMBRE` | Se usa el atributo **Fuentes SQL** |
+| `TEMPLATE_URL` | URL de la plantilla Word (admite `#APP_FILES#`) | Se usa el atributo **Plantilla Word** |
+
+- La consulta debe devolver al menos `LAYOUT` o `SOURCES`. Puede guardar solo el diseño (y dejar las fuentes en el atributo), solo las fuentes, o ambos.
+- Binds: como en las fuentes SQL ([§3](#binds)). Los ítems de APEX se enlazan solos (envíelos con **Ítems a enviar**) y los demás binds toman su valor de `data-*` (`data-reporte="PLAN"` → `:REPORTE`).
+- La consulta y las fuentes se ejecutan en la misma llamada AJAX. Las fuentes SQL no viajan al navegador; el diseño sí, como siempre.
+- Errores: 0 filas, más de una fila, sin `LAYOUT` ni `SOURCES`, o `LAYOUT` que no es JSON válido ([§11](#11-errores)).
+
+> **Seguridad.** El SQL guardado en la tabla se ejecuta con los privilegios del esquema de análisis. Quien pueda escribir en esa tabla puede ejecutar cualquier consulta: limite `INSERT`/`UPDATE` a los desarrolladores. Si cada usuario debe ver solo ciertos reportes, filtre en la propia consulta (`and exists (select 1 from acceso … :APP_USER …)`) o use el origen Resolver.
 
 ## 4. Documentos: `DOCS` y `DOC_KEY`
 
@@ -138,11 +171,25 @@ select empno, ename,
 | `file` | Un archivo (PDF se abre o descarga según **PDF de un documento**) | ZIP con un archivo por documento | ZIP |
 | `zip` | ZIP | ZIP + resumen (`batch.summary`) + fuentes `summary` | ZIP + resumen por formato |
 | `merge` | Un archivo | **Un solo archivo**: PDF con todas las páginas, Word con una sección por documento, Excel con una hoja por documento | ZIP |
+| `preview` | Diálogo con el archivo | Diálogo con el archivo de `merge` | Diálogo con una pestaña por formato |
 
-- `docx-template` con varios documentos siempre produce ZIP (no se une), y no genera resumen.
+- `docx-template` con varios documentos siempre produce ZIP (no se une), y no genera resumen. En `preview` ese ZIP se descarga.
+- `preview` (1.25): el archivo se muestra en un diálogo de APEX sin descargarlo, con un botón **Descargar**. PDF con el visor del navegador; Excel con un lector propio (valores con formato, negrita, colores, alineación, anchos, celdas combinadas y una pestaña por hoja, hasta 5000 filas); Word con [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) 0.4.1, que se carga solo al previsualizar un Word. Excel y Word se pintan en un `iframe` con `sandbox` sin scripts. El atributo **PDF de un documento** no aplica. `save` funciona igual (con `mode: 'only'` no se muestra el diálogo). Al cerrar el diálogo se dispara `novareport-preview-close`. Fuera de APEX (sin diálogo de jQuery UI) el PDF se abre en una pestaña y el resto se descarga.
 - Nombres de archivo: `fileName` (por documento), `batch.zipName` (ZIP), `batch.mergeName` o `batch.zipName` (merge). Se limpian los caracteres `\ / : * ? " < > |`; por eso `{TODAY}` (`19/10/2026`) queda `19_10_2026`.
 - Nombres repetidos dentro del ZIP reciben sufijo `_2`, `_3`…
 - En el nombre del ZIP está disponible `{PARAM.FORMATO}` / `{FORMATO}`: `pdf`, `excel`, `word` o `todos`.
+
+### 6.1 Enviar por correo
+
+Desde 1.26. Con el atributo **Send by Email** distinto de `none`, el diálogo de `preview` trae el botón **Enviar por correo** junto a **Descargar**. El formulario pide:
+
+- **Para** y, según el atributo, **CC** y **CCO**. Varias direcciones separadas por coma o punto y coma; hasta 50 en total.
+- **Asunto** (por defecto, el nombre del archivo) y **Mensaje** (texto, hasta 4000 caracteres).
+- Con formato `all`: **Adjuntar todos los formatos**. Si no, se adjunta el archivo de la pestaña activa.
+
+El archivo sube en base64 al callback AJAX del plugin y se envía con `APEX_MAIL.SEND`, `ADD_ATTACHMENT` y `PUSH_QUEUE`. El servidor valida que el atributo esté activo y permita CC / CCO, las direcciones, el tipo de archivo (PDF, Excel, Word o ZIP, comprobando su firma) y el tamaño total (20 MB, `c_mail_max_bytes`). El remitente sale del atributo **Email From** o de *Application Email From Address*; nunca del navegador. Requiere el servidor de correo de la instancia (en Autonomous Database, OCI Email Delivery con un remitente aprobado).
+
+No se configura desde el diseño (JSON) ni desde el Designer. Desde la API: `novaReport.preview(out, { email: 'to_cc', ajaxIdentifier: '…' })` (el servidor aplica igualmente el atributo de la acción dueña del `ajaxIdentifier`).
 
 ## 13. Seguridad
 
@@ -155,4 +202,6 @@ select empno, ename,
   ```
 - Un `data-*` no puede reemplazar un ítem de APEX: si el bind existe como ítem, siempre se usa el valor de sesión. Para valores sensibles use ítems con *Session State Protection*.
 - Las consultas corren con los privilegios del esquema de análisis de la aplicación, igual que cualquier región.
+- Con el origen Consulta, el SQL guardado en su tabla se ejecuta igual que el de los atributos: restrinja la escritura en esa tabla a los desarrolladores.
+- **Enviar por correo** (1.26): el servidor vuelve a validar el atributo, los destinatarios, el tipo, la firma y el tamaño del archivo, y fija el remitente. Los destinatarios los escribe el usuario: habilítelo solo en páginas con usuarios autenticados.
 - Las librerías se cargan desde cdnjs y jsDelivr. Si su política lo exige, sírvalas localmente ([§7](#librerías-locales-sin-internet)).
